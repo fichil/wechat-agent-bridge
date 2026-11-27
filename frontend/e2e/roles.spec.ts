@@ -272,6 +272,67 @@ for (const width of [1280, 390]) {
   });
 }
 
+test("workspace fills the desktop and scrolls to newly added notification details", async ({
+  page,
+}) => {
+  const { notify } = await mockWorkspace(page);
+  await page.route("**/conversation-settings/query", (route) =>
+    route.fulfill({ json: { exclusions: defaultExclusions() } }),
+  );
+  await page.route("**/ai-settings/query", (route) =>
+    route.fulfill({ json: { revision: 0, instructions: "" } }),
+  );
+  let delivered = false;
+  await page.route("**/notification-settings/query", (route) =>
+    route.fulfill({
+      json: {
+        revision: 1,
+        enabled: false,
+        recipient: "",
+        sender: "",
+        host: "",
+        port: 465,
+        username: "",
+        security: "ssl",
+        has_password: false,
+        password_readable: false,
+        latest: delivered
+          ? { notification_id: "synthetic", status: "sent", attempts: 1 }
+          : null,
+      },
+    }),
+  );
+  await page.setViewportSize({ width: 1600, height: 1200 });
+  await page.goto("/workspace/synthetic-account-1/settings");
+  await page.getByRole("tab", { name: "邮件通知" }).click();
+  const content = page.getByRole("region", { name: "设置", exact: true });
+  const footer = page.getByRole("contentinfo");
+  const save = page.getByRole("button", { name: "保存邮件设置" });
+  const testMail = page.getByRole("button", { name: "发送测试邮件" });
+  await expect(save).toBeVisible();
+  const panel = (await content.boundingBox())!;
+  const footerTop = (await footer.boundingBox())!.y;
+  expect(footerTop - (panel.y + panel.height)).toBeLessThanOrEqual(24);
+  await page.setViewportSize({ width: 1000, height: 600 });
+  await expect(testMail).not.toBeInViewport();
+  const nav = page.getByRole("navigation", { name: "工作台导航" });
+  const navTop = (await nav.boundingBox())!.y;
+  await content.hover({ position: { x: 10, y: 10 } });
+  await page.mouse.wheel(0, 2500);
+  await expect(save).toBeInViewport({ ratio: 1 });
+  await expect(testMail).toBeInViewport({ ratio: 1 });
+  const previousHeight = await content.evaluate((el) => el.scrollHeight);
+  delivered = true;
+  notify({ type: "changed", resources: ["notification_settings"] });
+  await expect
+    .poll(() => content.evaluate((el) => el.scrollHeight))
+    .toBeGreaterThan(previousHeight);
+  await page.mouse.wheel(0, 2500);
+  await expect(content.getByText(/最近投递/)).toBeInViewport({ ratio: 1 });
+  expect((await nav.boundingBox())!.y).toBe(navTop);
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+});
+
 test("cancelled workspace navigation preserves scroll and the unsaved draft", async ({
   page,
 }) => {

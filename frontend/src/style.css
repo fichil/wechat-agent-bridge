@@ -779,16 +779,29 @@ h3 {
 }
 .workspace-layout {
   --workspace-history-height: min(620px, 75vh);
-  --workspace-list-height: 0px;
   --workspace-padding-y: 32px;
   display: grid;
   grid-template-columns: 200px minmax(0, 1fr);
   gap: 24px;
   min-height: 490px;
 }
-@media (max-width: 1100px) {
+@media (width > 800px) {
+  .app-shell--workspace {
+    height: 100dvh;
+    min-height: 0;
+  }
+  .workspace-page {
+    display: grid;
+    grid-template-rows: minmax(0, 1fr);
+    min-height: 0;
+    margin-bottom: 8px;
+  }
   .workspace-layout {
-    --workspace-list-height: 420px;
+    grid-template-rows: minmax(0, 1fr);
+    min-height: 0;
+  }
+  .sidebar {
+    overflow-y: auto;
   }
 }
 .sidebar {
@@ -845,12 +858,7 @@ h3 {
 }
 .workspace-content {
   min-width: 0;
-  /* Match the conversation panel: history/list, toolbar, gap, padding and borders. */
-  height: calc(
-    max(420px, var(--workspace-history-height) + var(--workspace-list-height)) +
-      54px + 18px + var(--workspace-padding-y) + var(--workspace-padding-y) +
-      4px
-  );
+  min-height: 0;
   overflow-y: auto;
   background: white;
   border: 1px solid #e0e7df;
@@ -1154,6 +1162,7 @@ h3 {
     padding: 12px;
   }
   .workspace-content {
+    max-height: 100dvh;
     padding-right: 25px;
     padding-left: 25px;
   }
