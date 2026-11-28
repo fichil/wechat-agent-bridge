@@ -147,6 +147,17 @@ def run(args, report):
         save(args.report, report)
         if not args.send_filehelper: return
         parts = fixtures(args.report.parent, report['marker'])
+        voice_stage = stage(uuid4().hex, parts[-1][2])
+        report['voice_constructor_probe'] = dict(status='running')
+        save(args.report, report)
+        probe = transport.invoke(dict(binding, operation='send', target='filehelper', text='',
+                                      kind='voice', voice_probe=True, **voice_stage))
+        probe['module_unloaded'] = 'bridge_text.dll' not in modules(instance['pid'])
+        report['voice_constructor_probe'] = probe
+        save(args.report, report)
+        if probe.get('resources_released'): release(voice_stage)
+        if not all(probe.get(k) for k in ('voice_probe_valid', 'resources_released', 'module_unloaded')):
+            raise RuntimeError('Voice constructor probe failed; no message was sent')
         for kind, text, media in parts:
             item = dict(kind=kind, status='sending', started=time.time())
             report['parts'].append(item)

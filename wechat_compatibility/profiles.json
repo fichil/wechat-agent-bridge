@@ -167,7 +167,7 @@
         "send_voice": true
       },
       "layout": {
-        "anchor_owner_back": 296,
+        "anchor_owner_back": 288,
         "app_context": 104,
         "account_string": 72,
         "image_seed": 64,

@@ -445,6 +445,24 @@ class CompatibilityTests(RoleTestCase):
 
 
 class ProfileTests(unittest.TestCase):
+    def test_account_anchor_offsets_are_bound_to_the_exact_profile(self):
+        import struct
+        from types import SimpleNamespace
+        from wechat_account_probe.memory import account_at_anchors
+        profiles = {p['version']: p for p in registry()['profiles']}
+        for version, distance in [('4.2.0.9', 296), ('4.2.0.53', 288)]:
+            profile = profiles[version]
+            anchor, owner, context = 0x110000, 0x220000, 0x330000
+            data = {anchor-distance: struct.pack('<Q', owner),
+                    owner+104: struct.pack('<Q', context),
+                    context+72: b'wxid_fixture\0\0\0\0'+struct.pack('<QQ', 12, 15)}
+            memory = SimpleNamespace(compatibility_profile=profile,
+                                     read=lambda address, size: data.get(address, b'')[:size])
+            with self.subTest(version=version):
+                self.assertEqual(account_at_anchors(memory, [anchor]), 'wxid_fixture')
+                memory.compatibility_profile = profiles['4.2.0.53' if version=='4.2.0.9' else '4.2.0.9']
+                with self.assertRaises(ProbeError): account_at_anchors(memory, [anchor])
+
     def test_each_exact_build_requires_its_own_version_and_hash(self):
         for profile in registry()['profiles']:
             for build in profile['builds']:

@@ -102,7 +102,7 @@ static uintptr_t core_offset(CoreField field) {
   case CoreField::allocate: return 0x776931c;
   case CoreField::free: return 0x7769360;
   case CoreField::app_entry: return 0x1fc90;
-  case CoreField::anchor_owner_back: return 0x128;
+  case CoreField::anchor_owner_back: return 0x120;
   case CoreField::app_context: return 0x68;
   case CoreField::account_string: return 0x48;
   case CoreField::image_seed: return 0x40;
