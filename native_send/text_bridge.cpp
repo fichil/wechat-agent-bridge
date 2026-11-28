@@ -189,7 +189,7 @@ static DWORD schedule_task(const TestConfig& config, std::function<void()>* call
     TestResult error{};
     __try {
         __try {
-            // 0x45d10 reads the process-wide application pointer; 0x47310 copies
+            // app_entry reads the process-wide application pointer; scheduler_get copies
             // its owned scheduler. These helpers do not require a task-local TLS.
             using App = void* (__fastcall*)();
             using Scheduler = SharedMessage* (__fastcall*)(void*, SharedMessage*);

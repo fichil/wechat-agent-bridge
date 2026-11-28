@@ -445,6 +445,21 @@ class CompatibilityTests(RoleTestCase):
 
 
 class ProfileTests(unittest.TestCase):
+    def test_each_exact_build_requires_its_own_version_and_hash(self):
+        for profile in registry()['profiles']:
+            for build in profile['builds']:
+                with self.subTest(profile=profile['id'], build=build['sha256']):
+                    instance = Instance(1, 2, 3, profile['version'], build['sha256'])
+                    for capability, enabled in profile['capabilities'].items():
+                        if enabled:
+                            self.assertEqual(require_profile(instance, capability)['id'], profile['id'])
+                        else:
+                            with self.assertRaises(ProbeError): require_profile(instance, capability)
+                    with self.assertRaises(ProbeError):
+                        require_profile(Instance(1, 2, 3, profile['version'], '0'*64), 'account')
+                    with self.assertRaises(ProbeError):
+                        require_profile(Instance(1, 2, 3, '0.0.0.0', build['sha256']), 'account')
+
     def test_incomplete_profiles_and_abi_fail_closed(self):
         for change in ('empty_builds', 'missing_function', 'wrong_abi', 'no_readback', 'out_of_image'):
             value = deepcopy(registry())

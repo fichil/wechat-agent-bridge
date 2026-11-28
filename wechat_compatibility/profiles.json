@@ -150,6 +150,87 @@
         "object_size": 40,
         "data_pointer": 8
       }
+    },
+    {
+      "id": "wechat-4.2.0.53-x64",
+      "version": "4.2.0.53",
+      "arch": "x64",
+      "revision": 1,
+      "capabilities": {
+        "account": true,
+        "messages": true,
+        "images": true,
+        "stickers": true,
+        "send_text": true,
+        "send_image": true,
+        "send_sticker": true,
+        "send_voice": true
+      },
+      "layout": {
+        "anchor_owner_back": 296,
+        "app_context": 104,
+        "account_string": 72,
+        "image_seed": 64,
+        "app_get_slot": 96,
+        "context_get_slot": 24
+      },
+      "read_schema": "wcdb-4.1",
+      "media_schema": "dat-v1-v2",
+      "native": {
+        "id": 4,
+        "abi": "msvc-x64-text-v1",
+        "rvas": {
+          "application": 196523912,
+          "app_vtable": 151105768,
+          "context_vtable": 151833784,
+          "app_get": 133408,
+          "context_get": 3508240,
+          "scheduler_get": 135824,
+          "schedule": 3027776,
+          "text_builder": 91194704,
+          "allocate": 125211420,
+          "free": 125211488
+        },
+        "app_entry": 130192,
+        "media": {
+          "context_shared": 135584,
+          "context_provider": 3495456,
+          "message_manager": 7349200,
+          "manager_vtable": 154836616,
+          "qstring_utf8": 516688,
+          "image_factory": 65044640,
+          "message_send": 24513408,
+          "copy_wide": 606352,
+          "gif_validate": 14893520,
+          "gif_probe": 5438496,
+          "gif_probe_release": 5133712,
+          "sticker_factory": 28678544,
+          "sticker_vtable": 154861192
+        },
+        "voice": {
+          "voice_factory": 116121520,
+          "voice_vtable": 165759368
+        }
+      },
+      "builds": [
+        {
+          "sha256": "ac6b174d98ee1b69e95c99a7a39c3197c8c167b7c6d32f5b72c7a7659c104825",
+          "bytes": 204154920,
+          "timestamp": 1794391333,
+          "image_size": 204644352,
+          "original_sha256": null
+        }
+      ],
+      "cipher_layout": {
+        "config_name": "com.Tencent.WCDB.Config.Cipher",
+        "xor_mask": "d2c7442458020000004889442450488b450048844c2448488944254048584c24",
+        "node_back": 16,
+        "node_size": 80,
+        "config_pointer": 40,
+        "key_object": 136,
+        "object_size": 40,
+        "data_pointer": 8
+      }
     }
   ]
 }

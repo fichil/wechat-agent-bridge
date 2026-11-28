@@ -1,6 +1,6 @@
 #pragma once
 // Voice factory ABI adapted from helper @ 3e65e4bdaff438dc616f32d412175842fa138763.
-// Personal noncommercial use; see LICENSE.helper. Exact 4.2.0.9 RVAs are registry locked.
+// Personal noncommercial use; see LICENSE.helper. Exact-build RVAs are registry locked.
 struct VoiceConfig { TextConfig base; uint32_t duration_ms; };
 struct VoiceOptions { uint32_t format, codec; uint64_t timeout; uint8_t flag, padding[7]; SmallString extra; };
 static_assert(sizeof(VoiceOptions) == 56, "Unexpected voice options ABI");

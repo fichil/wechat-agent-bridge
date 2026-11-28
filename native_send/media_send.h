@@ -1,6 +1,6 @@
 #pragma once
 // Adapted from helper image_send.h / emoticon_send.h at the commit in NOTICE.md.
-// The registry locks every address to the production 4.2.0.9 fingerprint.
+// The registry locks every address to a separately reviewed exact fingerprint.
 // This reports native completion evidence, never delivery success on its own.
 struct QtStaticUtf16 {
     int32_t references, length;
