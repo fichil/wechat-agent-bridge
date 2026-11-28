@@ -64,7 +64,11 @@ def fixtures(directory, marker):
     if wav.exists(): raise RuntimeError('Voice fixture already exists')
     command = ("Add-Type -AssemblyName System.Speech; "
                "$s=New-Object System.Speech.Synthesis.SpeechSynthesizer; "
-               "try {$s.SetOutputToWaveFile($env:BRIDGE_TEST_VOICE_WAV); "
+               # Installed voices may default to 22050 Hz, outside the encoder contract.
+               "$f=New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo "
+               "-ArgumentList 24000,([System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen),"
+               "([System.Speech.AudioFormat.AudioChannel]::Mono); "
+               "try {$s.SetOutputToWaveFile($env:BRIDGE_TEST_VOICE_WAV,$f); "
                "$s.Speak('WeChat compatibility test.')} finally {$s.Dispose()}")
     subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', command],
                    env=dict(os.environ, BRIDGE_TEST_VOICE_WAV=str(wav)), check=True,
