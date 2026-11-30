@@ -23,7 +23,8 @@ jobs:
     needs: verify
     if: github.ref == 'refs/heads/main' && ((github.event_name == 'push' && vars.AUTO_DEPLOY_ENABLED == 'true') || (github.event_name == 'workflow_dispatch' && inputs.deploy))
     runs-on: ubuntu-24.04
-    timeout-minutes: 80
+    # Allow a 90-minute transfer, 60 minutes of observation and job setup.
+    timeout-minutes: 160
     environment: production
     concurrency:
       group: production
@@ -49,4 +50,7 @@ jobs:
           DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
           DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
-        run: python3 scripts/deploy_remote.py --artifact artifact --commit '${{ github.sha }}' --request-id '${{ github.run_id }}-${{ github.run_attempt }}'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/bridge-upload"
+          "$RUNNER_TEMP/bridge-upload/bin/python" -m pip install -r scripts/requirements-upload.txt
+          "$RUNNER_TEMP/bridge-upload/bin/python" scripts/deploy_remote.py --artifact artifact --commit '${{ github.sha }}' --request-id '${{ github.run_id }}-${{ github.run_attempt }}'

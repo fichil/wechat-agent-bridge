@@ -1,5 +1,6 @@
 """Upload one CI artifact and observe the detached server deployment task."""
 import argparse
+import asyncio
 import base64
 import hashlib
 import json
@@ -10,6 +11,24 @@ import subprocess
 import tempfile
 import time
 import zipfile
+
+async def upload_release(files, connect, timeout=5400):
+    """Both verified files share the transfer budget before any activation."""
+    # Package inspection and controller tests do not need network dependencies.
+    if __package__:
+        from .upload_artifact import upload
+    else:
+        from upload_artifact import upload
+    async with asyncio.timeout(timeout):
+        for source, destination, expected_sha256 in files:
+            print(json.dumps(dict(stage='uploading', file=source.name,
+                                  bytes=source.stat().st_size)), flush=True)
+            receipt = await upload(source, destination, connect)
+            if receipt.sha256 != expected_sha256 or receipt.bytes != source.stat().st_size:
+                raise ValueError('Upload receipt does not match the release')
+            print(json.dumps(dict(stage='upload_verified', file=source.name,
+                                  bytes=receipt.bytes, sha256=receipt.sha256,
+                                  attempts=receipt.attempts, resumed_at=receipt.resumed_at)), flush=True)
 
 
 def controller_source(archive, commit):
@@ -50,6 +69,8 @@ print(json.dumps({{'stage':'controller_ready'}}))
 
 
 def main():
+    import asyncssh
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--artifact', type=Path, required=True)
     parser.add_argument('--commit', required=True)
@@ -94,12 +115,18 @@ def main():
         remote('status')  # Fail before uploading if bootstrap is missing.
         controller_path = Path(directory) / 'controller.py'
         controller_path.write_bytes(controller)
-        batch = Path(directory) / 'sftp.txt'
-        # POSIX OpenSSH treats C:/ as relative; Windows SFTP exposes /C:/.
-        batch.write_text('put "' + archive.as_posix() + '" "/' + root + '/inbox/' + args.request_id + '.zip.part"\n' +
-                         'put "' + controller_path.as_posix() + '" "/' + root + '/inbox/' + args.request_id + '.controller.py"\n', encoding='utf-8')
-        subprocess.run(['sftp', *options, '-P', port, '-b', str(batch), destination], check=True, timeout=900)
-        code = controller_refresh_code(root, args.request_id, hashlib.sha256(controller).hexdigest())
+        controller_checksum = hashlib.sha256(controller).hexdigest()
+        # Windows SFTP exposes drive paths as /C:/.
+        inbox = '/' + root + '/inbox/' + args.request_id
+        files = [(archive, inbox + '.zip.part', checksum),
+                 (controller_path, inbox + '.controller.py', controller_checksum)]
+        def connect():
+            return asyncssh.connect(host, port=int(port), username=user,
+                                    client_keys=[str(key)], known_hosts=str(hosts),
+                                    config=None, agent_path=None, connect_timeout=15,
+                                    keepalive_interval=15, keepalive_count_max=3)
+        asyncio.run(upload_release(files, connect))
+        code = controller_refresh_code(root, args.request_id, controller_checksum)
         payload = base64.b64encode(code.encode('utf-8')).decode('ascii')
         print(json.dumps(remote_script("& '" + root + "/controller/runtime/python.exe' -B -X utf8 -c " +
               '\"import base64;exec(base64.b64decode(\'' + payload + '\'))\"; exit $LASTEXITCODE')), flush=True)
