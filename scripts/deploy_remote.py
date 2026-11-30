@@ -12,16 +12,13 @@ import tempfile
 import time
 import zipfile
 
-import asyncssh
-
-if __package__:
-    from .upload_artifact import upload
-else:
-    from upload_artifact import upload
-
-
 async def upload_release(files, connect, timeout=5400):
     """Both verified files share the transfer budget before any activation."""
+    # Package inspection and controller tests do not need network dependencies.
+    if __package__:
+        from .upload_artifact import upload
+    else:
+        from upload_artifact import upload
     async with asyncio.timeout(timeout):
         for source, destination, expected_sha256 in files:
             print(json.dumps(dict(stage='uploading', file=source.name,
@@ -72,6 +69,8 @@ print(json.dumps({{'stage':'controller_ready'}}))
 
 
 def main():
+    import asyncssh
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--artifact', type=Path, required=True)
     parser.add_argument('--commit', required=True)

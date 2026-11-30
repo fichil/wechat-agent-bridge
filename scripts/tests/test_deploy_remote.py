@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock, patch
 import zipfile
 
 from scripts import deploy_remote as deploy
+from scripts import upload_artifact as uploader
 from scripts.upload_artifact import Receipt
 
 
@@ -72,8 +73,8 @@ class DeploymentUploadTests(unittest.TestCase):
              patch('sys.argv', ['deploy_remote.py', '--artifact', str(self.root),
                                 '--commit', self.commit, '--request-id', 'test-1']), \
              patch.object(deploy.subprocess, 'run', side_effect=self.remote), \
-             patch.object(deploy, 'upload', side_effect=upload or self.uploaded), \
-             patch.object(deploy.asyncssh, 'connect', new_callable=AsyncMock) as connect, \
+             patch.object(uploader, 'upload', side_effect=upload or self.uploaded), \
+             patch.object(uploader.asyncssh, 'connect', new_callable=AsyncMock) as connect, \
              redirect_stdout(io.StringIO()):
             deploy.main()
         return connect
@@ -130,7 +131,7 @@ class DeploymentUploadTests(unittest.TestCase):
             return Receipt(len(data), hashlib.sha256(data).hexdigest(), 1, 0)
         digest = hashlib.sha256(self.archive.read_bytes()).hexdigest()
         files = [(self.archive, '/one', digest), (self.archive, '/two', digest)]
-        with patch.object(deploy, 'upload', side_effect=delayed), redirect_stdout(io.StringIO()):
+        with patch.object(uploader, 'upload', side_effect=delayed), redirect_stdout(io.StringIO()):
             with self.assertRaises(TimeoutError):
                 asyncio.run(deploy.upload_release(files, None, timeout=0.12))
         self.assertEqual(calls, ['/one', '/two'])
