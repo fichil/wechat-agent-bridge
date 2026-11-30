@@ -30,7 +30,7 @@ jobs:
           $python = Join-Path $venv 'Scripts/python.exe'
           & $python -m pip install -r scripts/requirements-upload.txt
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          & $python -B -m unittest discover -s scripts/tests -p test_upload_artifact.py
+          & $python -B -m unittest discover -s scripts/tests
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Install locked dependencies
         shell: pwsh

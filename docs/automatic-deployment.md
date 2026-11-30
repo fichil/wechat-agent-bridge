@@ -14,6 +14,8 @@ main 的 PR 合并和直接推送都触发测试、构建；只有全部通过�
 
 登录用户退出时计划任务无法运行；请求保持排队，用户下次登录后处理。微信需已安装并登录。不要将后台或部署控制器作为 OpenSSH 的常驻子进程启动。
 
+CI 使用固定版本的 AsyncSSH 进行 SFTP 上传，严格核对主机密钥。程序包和控制器共享 90 分钟传输预算；连续 5 分钟没有数据进展会重连，最多重连 3 次。临时文件按目标和内容摘要区分，重连前逐字节验证已上传前缀，完成后读回校验大小及 SHA-256，再改名为控制器接收的文件。任一上传或校验失败均不更新控制器、不提交部署请求。
+
 CI 上传程序包后，先核对同一提交清单中的部署控制器 SHA-256，在安装锁内原子更新独立控制器并保留旧源码副本，再提交部署请求；正在执行的部署不会被替换。这样旧控制器首次升级也能使用新版的健康等待预算。后台冷启动允许 10 分钟，部署器的启动健康等待为 12 分钟，以容纳较大归档在低内存服务器上的完整性检查；进程提前退出仍立即失败，完整性验证不跳过。
 
 托盘版本首次由旧控制器部署时，新 supervisor 在部署事务完成后补齐控制台任务、稳定入口和桌面快捷方式。此过程不重启业务。控制台关闭窗口会隐藏到托盘，部署通过本机窗口通知正常退出；正在重置密码或迁移数据时等待或报告阻塞，不强杀。新旧版本切换和失败回退保留对应入口；不支持托盘的旧包始终可见打开。`launcher_protocol: 1` 是便携清单中的控制台能力标记，不改变数据 schema 或公开 API。
@@ -63,4 +65,4 @@ $controller = 'C:\Apps\WeChatAgentBridge\controller'
 
 普通重启在身份不变时保留水位、队列和 epoch。迁移和身份变化会废弃旧触发，并在同步后建立新基线；每个账号的迁移完成标记保存在 compatibility_state 的快照中，避免离线账号阻塞其他账号。用户主动关闭或暂停不被重置。已提交但结果不确定的发送仍需核对处理，系统不会猜测成功或重复发送。
 
-参考：[GitHub Actions 部署](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/control-deployments)、[SSH Action](https://github.com/appleboy/ssh-action)、[Windows 交互式任务](https://learn.microsoft.com/en-us/windows/win32/taskschd/schtasks)。传输使用原生 OpenSSH，服务生命周期由 Windows 任务承接。
+参考：[GitHub Actions 部署](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/control-deployments)、[Windows 交互式任务](https://learn.microsoft.com/en-us/windows/win32/taskschd/schtasks)。文件传输使用 AsyncSSH SFTP，远程控制使用原生 OpenSSH，服务生命周期由 Windows 任务承接。

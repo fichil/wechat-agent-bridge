@@ -50,4 +50,7 @@ jobs:
           DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
           DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
           DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
-        run: python3 scripts/deploy_remote.py --artifact artifact --commit '${{ github.sha }}' --request-id '${{ github.run_id }}-${{ github.run_attempt }}'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/bridge-upload"
+          "$RUNNER_TEMP/bridge-upload/bin/python" -m pip install -r scripts/requirements-upload.txt
+          "$RUNNER_TEMP/bridge-upload/bin/python" scripts/deploy_remote.py --artifact artifact --commit '${{ github.sha }}' --request-id '${{ github.run_id }}-${{ github.run_attempt }}'
