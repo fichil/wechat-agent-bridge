@@ -21,6 +21,17 @@ jobs:
           node-version: '24'
           cache: npm
           cache-dependency-path: frontend/package-lock.json
+      - name: Verify resumable artifact transfer on loopback SFTP
+        shell: pwsh
+        run: |
+          $venv = Join-Path $env:RUNNER_TEMP 'artifact-upload-venv'
+          python -m venv $venv
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $python = Join-Path $venv 'Scripts/python.exe'
+          & $python -m pip install -r scripts/requirements-upload.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $python -B -m unittest discover -s scripts/tests -p test_upload_artifact.py
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Install locked dependencies
         shell: pwsh
         run: |
