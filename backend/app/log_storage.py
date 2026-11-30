@@ -46,12 +46,17 @@ class LogStoreMixin:
         if merge_key and not old:
             old = self.db.execute("SELECT payload FROM diagnostic_logs WHERE merge_key=? AND active=0 ORDER BY updated_at DESC LIMIT 1", (merge_key,)).fetchone()
         value = json.loads(old[0]) if old else dict(log_id=identity or uuid4().hex, started_at=stamp(), count=0)
+        previous_update = datetime.fromisoformat(value['updated_at']) if old else None
         if merge_key:
             value["count"] += 1
         elif not old:
             value["count"] = 1
         value.update(summary)
         value["updated_at"] = stamp()
+        # Clear snapshots use this timestamp as the row's update token. A coarse
+        # or backward-moving clock must not make a later write look unchanged.
+        if previous_update and datetime.fromisoformat(value['updated_at']) <= previous_update:
+            value['updated_at'] = (previous_update + timedelta(microseconds=1)).isoformat()
         value.setdefault("status", "completed")
         value.setdefault("category", "source")
         value.setdefault("operation", "unknown")

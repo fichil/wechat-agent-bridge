@@ -4,6 +4,7 @@ from contextlib import closing
 from unittest.mock import patch
 
 from backend.app.log_clear import clear_batches
+from backend.app.log_storage import stamp
 from backend.app.storage import Store
 from test_roles import RoleTestCase
 
@@ -91,6 +92,19 @@ class LogClearTests(RoleTestCase):
         self.assertNotIn(identities[2], remaining)
         self.assertEqual(self.store.call(lambda: self.store.db.execute("SELECT count(*) FROM diagnostic_details WHERE log_id=?", (identities[2],)).fetchone()[0]), 0)
         self.assertEqual(len(self.store.accounts()), 2)
+
+    def test_same_clock_tick_detail_update_survives_clear_snapshot(self):
+        with patch('backend.app.log_storage.stamp', return_value=stamp()):
+            identities = self.seed(2)
+            task, targets = self.store.begin_log_clear(self.ids[0], 'account')
+            self.store.log_write(dict(log_id=identities[0]), {'changed': 1})
+            self.store.log_write(dict(log_id=identities[0]), {'changed': 2})
+            result = self.store.log_clear_batch(task, targets)
+        self.assertEqual(result['deleted_count'], 1)
+        detail = self.store.call(lambda: self.store.db.execute(
+            'SELECT payload FROM diagnostic_details WHERE log_id=?', (identities[0],)).fetchone())
+        self.assertIsNotNone(detail)
+        self.assertEqual(detail[0], '{"changed":2}')
 
     def test_failed_batch_rolls_back_deletion_and_progress_together(self):
         self.seed()
