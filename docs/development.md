@@ -347,7 +347,7 @@ if __name__ == '__main__':
 合成测试覆盖并在报告中单独标记。旧 `.local` 身份记录、归档服务及历史数据
 不参与本模块发现流程。
 
-算法来源与许可证见 [第三方声明](third_party/wechatauto-replica/NOTICE.md)。
+算法来源与许可证见 [第三方声明](../third_party/wechatauto-replica/NOTICE.md)。
 头像数据库字段和 Base64 输出思路参考现有
 [extract_avatars.py](https://github.com/xiangruiai/xiangrui-toolkit/blob/main/skills/%E5%86%85%E5%AE%B9%E8%AE%BE%E8%AE%A1/group-daily/scripts/extract_avatars.py)。
 本模块独立实现了加密快照、本人精确查询、独立错误状态和时间/大小限制，
@@ -435,7 +435,7 @@ powershell -NoProfile -File scripts/build_native_send.ps1
 .venv-backend\Scripts\python.exe scripts/verify_native_send_live.py --run
 ```
 
-发送能力由后台自动核对微信精确构建、文件与内存代码、发送组件和账号身份；无需人工验收或恢复。显式诊断脚本仍可用于开发验收，历史验收报告不作为发送资格。许可、精确指纹和修改说明见 [native_send/NOTICE.md](native_send/NOTICE.md)。文本发送最小实现来自 [helper 固定提交](https://github.com/Prometheus-first/helper/tree/3e65e4bdaff438dc616f32d412175842fa138763/native)，保留其许可，按已确认的个人非商业用途使用。
+发送能力由后台自动核对微信精确构建、文件与内存代码、发送组件和账号身份；无需人工验收或恢复。显式诊断脚本仍可用于开发验收，历史验收报告不作为发送资格。许可、精确指纹和修改说明见 [native_send/NOTICE.md](../native_send/NOTICE.md)。文本发送最小实现来自 [helper 固定提交](https://github.com/Prometheus-first/helper/tree/3e65e4bdaff438dc616f32d412175842fa138763/native)，保留其许可，按已确认的个人非商业用途使用。
 
 新增接口：`POST /api/v1/wechat-send-status/query` 查询账号发送能力，`POST /api/v1/ai-deliveries/retry` 重试明确未发送的失败项，`POST /api/v1/ai-deliveries/resolve` 确认或放弃不确定结果。发送状态扩展 `AiRun.delivery`，随现有 WebSocket `ai_runs` 变更通知刷新。详细结果见 [自动回复验收](acceptance-auto-reply-2026-10-30.md)。
 
