@@ -55,7 +55,9 @@ class ProductionConfigTests(unittest.TestCase):
         self.assertIn('reverse_proxy 127.0.0.1:8765',config)
         self.assertIn('try_files {path} /index.html',config)
         self.assertIn('header_up X-Forwarded-For {remote_host}',config)
-        self.assertNotIn('.local',config)
+        # A checkout itself may live below .local; only frontend/dist is public.
+        self.assertIn('root * "' + (Path('frontend/dist').resolve().as_posix()) + '"', config)
+        self.assertEqual(config.count('root * '), 1)
         for origin in ['http://bridge.example.com','https://bridge.example.com\n:80','https://bridge.example.com:8443']:
             with self.assertRaises(ValueError):render_config(origin,Path('frontend/dist'))
 
