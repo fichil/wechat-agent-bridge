@@ -28,21 +28,36 @@ MESSAGES = {
 
 
 class NativeTransport:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.inflight = set()
+
     def invoke(self, request):
         if os.name!='nt': return dict(ready=False,status='failed',code='native_unavailable')
         child=subprocess.Popen([sys.executable,'-B','-m','wechat_sender.worker'],
             cwd=Path(__file__).resolve().parents[2],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
             creationflags=subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS)
+        if request.get('operation') == 'send':
+            with self.lock: self.inflight.add(child)
         # No target thread is terminated on timeout. The worker performs its own bounded waits.
         try:
             output,_=child.communicate(json.dumps(request,ensure_ascii=True).encode()+b'\n',timeout=150)
         except subprocess.TimeoutExpired:
-            threading.Thread(target=child.communicate,daemon=True).start()
+            def settle():
+                try: child.communicate()
+                finally:
+                    with self.lock: self.inflight.discard(child)
+            threading.Thread(target=settle,daemon=True).start()
             return dict(ready=False,status='unknown',code='native_result_uncertain')
+        with self.lock: self.inflight.discard(child)
         try: return json.loads(output)
         except (ValueError,UnicodeError): return dict(ready=False,status='unknown',code='native_result_uncertain')
 
     def inspect(self, binding):
+        # A timed-out worker can still be preparing a send before loading its DLL.
+        with self.lock:
+            if any(child.poll() is None for child in self.inflight):
+                return dict(ready=False, code='native_busy')
         return self.invoke(dict(binding,operation='inspect'))
 
     def send(self, binding, job):
@@ -141,12 +156,36 @@ class DeliveryExecution:
             self.wake.set()
 
     def tick(self):
-        for job in self.store.delivery_candidates():
+        work = [(job, self.recover_unknown) for job in self.store.delivery_recovery_candidates()]
+        work.extend((job, self.perform) for job in self.store.delivery_candidates())
+        for job, operation in work:
             with self.lock:
                 if self.stop.is_set() or self.update_draining or len(self.pending)>=2: return
                 if job['account_id'] in self.pending or time.monotonic()<self.retry_after.get(job['account_id'],0): continue
                 self.pending.add(job['account_id'])
-                self.executor.submit(self.perform,job)
+                self.executor.submit(operation,job)
+
+    def recover_unknown(self, candidate):
+        aid = candidate['account_id']
+        try:
+            if self.stop.is_set() or self.update_draining: return
+            self.bridge.compatibility.guard(aid)
+            fence = self.store.compatibility_fence(aid)
+            binding = self.binding(aid)
+            capability = self.capability(aid, refresh=True)
+            if not capability['ready'] or self.binding(aid) != binding: return
+            recovered = self.store.isolate_unknown_deliveries(aid, fence)
+            if recovered:
+                record_source(self.store, 'delivery_recovery', {},
+                    dict(status='completed', code='send_unknown_isolated', parts=len(recovered)),
+                    aid=aid, automatic=True)
+        except ConversationError:
+            pass  # A changed identity/readiness fence is checked again next pass.
+        finally:
+            with self.lock:
+                self.pending.discard(aid)
+                self.retry_after[aid] = time.monotonic() + 1
+            self.wake.set()
 
     def notify(self, event):
         if set(event.get("resources", ())) & {"compatibility", "ai_runs", "conversation_preferences", "accounts"}:

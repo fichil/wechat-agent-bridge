@@ -8,6 +8,17 @@ from uuid import uuid4
 from .conversations import ConversationError
 
 REPLY_FORMAT_VERSION = 3
+ISOLATED_UNKNOWN = 'send_unknown_isolated'
+
+
+def delivery_blocking_sql(alias='', *, queued=True):
+    """One blocking rule for model selection, outbox selection and atomic claim."""
+    prefix = alias + '.' if alias else ''
+    states = "'failed','sending','queued'" if queued else "'failed','sending'"
+    return (f"({prefix}status IN ({states}) OR ({prefix}status='unknown' "
+            f"AND COALESCE({prefix}code,'')<>'{ISOLATED_UNKNOWN}'))")
+
+
 DELIVERY_SCHEMA = (
     "CREATE TABLE delivery_sessions(account_id TEXT NOT NULL, conversation_id TEXT NOT NULL, enabled_at TEXT NOT NULL, watermarks TEXT NOT NULL, last_trigger_at REAL NOT NULL DEFAULT 0, PRIMARY KEY(account_id,conversation_id), FOREIGN KEY(account_id,conversation_id) REFERENCES conversations(account_id,conversation_id))",
     "CREATE TABLE reply_triggers(message_id TEXT PRIMARY KEY REFERENCES messages, account_id TEXT NOT NULL, conversation_id TEXT NOT NULL, epoch INTEGER NOT NULL, consumed_run_id TEXT)",
@@ -147,7 +158,57 @@ class DeliveryStoreMixin:
         return [r[0] for r in self.db.execute('SELECT message_id FROM reply_triggers WHERE account_id=? AND conversation_id=? AND epoch=? AND consumed_run_id IS NULL',(aid,cid,epoch)) if r[0] in mids]
 
     def _delivery_blocked(self, aid, cid):
-        return bool(self.db.execute("SELECT 1 FROM deliveries WHERE account_id=? AND conversation_id=? AND status IN ('failed','unknown','queued','sending') LIMIT 1",(aid,cid)).fetchone())
+        return bool(self.db.execute("SELECT 1 FROM deliveries WHERE account_id=? AND conversation_id=? AND " +
+                                    delivery_blocking_sql() + " LIMIT 1", (aid, cid)).fetchone())
+
+    def delivery_recovery_candidates(self):
+        def query():
+            return [dict(account_id=row[0]) for row in self.db.execute(
+                "SELECT DISTINCT d.account_id FROM deliveries d "
+                "JOIN conversation_preferences p USING(account_id,conversation_id) "
+                "JOIN ai_sessions s USING(account_id,conversation_id) "
+                "WHERE d.status='unknown' AND COALESCE(d.code,'')<>? "
+                "AND p.ai_enabled=1 AND s.paused=0", (ISOLATED_UNKNOWN,))
+                if not self._compatibility_blocked(row[0])]
+        return self.call(query)
+
+    def isolate_unknown_deliveries(self, aid, expected):
+        """After a fresh idle-channel check, retain ambiguity but release new work."""
+        def write():
+            events, recovered = [], []
+            with self.db:
+                self.db.execute('BEGIN IMMEDIATE')
+                self._compatibility_check_fence(aid, expected)
+                if self._compatibility_blocked(aid): return []
+                if self.db.execute("SELECT 1 FROM deliveries WHERE account_id=? AND status='sending'", (aid,)).fetchone():
+                    return []
+                rows = self.db.execute(
+                    "SELECT d.* FROM deliveries d JOIN conversation_preferences p USING(account_id,conversation_id) "
+                    "JOIN ai_sessions s USING(account_id,conversation_id) "
+                    "WHERE d.account_id=? AND d.status='unknown' AND COALESCE(d.code,'')<>? "
+                    "AND p.ai_enabled=1 AND s.paused=0", (aid, ISOLATED_UNKNOWN)).fetchall()
+                for row in rows:
+                    rid, cid = row['run_id'], row['conversation_id']
+                    evidence = json.loads(row['native_evidence'] or '{}')
+                    evidence['bridge_recovery'] = dict(at=stamp(), original_code=row['code'],
+                        action='isolate_without_retry', epoch=self._ai_session(aid, cid)['epoch'])
+                    # Never change the outcome, confirmation, attempt count or native evidence.
+                    self.db.execute("UPDATE deliveries SET code=?,native_evidence=? WHERE run_id=? AND part_index=? AND status='unknown'",
+                                    (ISOLATED_UNKNOWN, json.dumps(evidence), rid, row['part_index']))
+                    self.db.execute("UPDATE deliveries SET status='cancelled',code='unknown_reply_stopped' "
+                                    "WHERE run_id=? AND status IN ('queued','failed')", (rid,))
+                    recovered.append(dict(run_id=rid, conversation_id=cid, part_index=row['part_index']))
+                for cid in {r['conversation_id'] for r in recovered}:
+                    epoch = self._ai_session(aid, cid)['epoch']
+                    pending = any(self.db.execute('SELECT 1 FROM ' + table +
+                        ' WHERE account_id=? AND conversation_id=? AND epoch=? AND consumed_run_id IS NULL LIMIT 1',
+                        (aid, cid, epoch)).fetchone() for table in ('reply_triggers', 'group_message_eligibility'))
+                    if pending:
+                        self.db.execute('UPDATE ai_sessions SET auto_pending=1 WHERE account_id=? AND conversation_id=?', (aid, cid))
+                    events.append(self._ai_touch(aid, cid, []))
+            for event in events: self.notify(event)
+            return recovered
+        return self.call(write)
 
     def _delivery_debouncing(self, aid, cid):
         if self._group_round(aid, cid): return False
@@ -195,7 +256,7 @@ class DeliveryStoreMixin:
 
     def delivery_candidates(self):
         def query():
-            return [dict(r) for r in self.db.execute("SELECT d.* FROM deliveries d JOIN conversation_preferences p USING(account_id,conversation_id) JOIN ai_sessions s USING(account_id,conversation_id) WHERE d.status='queued' AND p.ai_enabled=1 AND s.paused=0 AND NOT EXISTS(SELECT 1 FROM deliveries x WHERE x.account_id=d.account_id AND x.conversation_id=d.conversation_id AND x.status IN ('sending','unknown','failed')) AND NOT EXISTS(SELECT 1 FROM deliveries x WHERE x.run_id=d.run_id AND x.part_index<d.part_index AND x.status<>'sent') ORDER BY d.rowid LIMIT 100") if self._delivery_format_supported(r['run_id']) and not self._compatibility_blocked(r["account_id"]) and self.configuration_ready(r["account_id"],r["conversation_id"])]
+            return [dict(r) for r in self.db.execute("SELECT d.* FROM deliveries d JOIN conversation_preferences p USING(account_id,conversation_id) JOIN ai_sessions s USING(account_id,conversation_id) WHERE d.status='queued' AND p.ai_enabled=1 AND s.paused=0 AND NOT EXISTS(SELECT 1 FROM deliveries x WHERE x.account_id=d.account_id AND x.conversation_id=d.conversation_id AND " + delivery_blocking_sql('x', queued=False) + ") AND NOT EXISTS(SELECT 1 FROM deliveries x WHERE x.run_id=d.run_id AND x.part_index<d.part_index AND x.status<>'sent') ORDER BY d.rowid LIMIT 100") if self._delivery_format_supported(r['run_id']) and not self._compatibility_blocked(r["account_id"]) and self.configuration_ready(r["account_id"],r["conversation_id"])]
         return self.call(query)
 
     def _delivery_format_supported(self, rid):
@@ -217,7 +278,7 @@ class DeliveryStoreMixin:
                 if run.get('trigger_reason')=='group_threshold' and not self._preferences(aid,cid)['group_proactive_message_threshold']:
                     self.db.execute("UPDATE deliveries SET status='cancelled',code='group_proactive_disabled' WHERE run_id=? AND part_index=?",(rid,part)); return None
                 if self._ai_session(aid,cid)['paused']: return None
-                if self.db.execute("SELECT 1 FROM deliveries WHERE account_id=? AND conversation_id=? AND status IN ('sending','unknown','failed')",(aid,cid)).fetchone(): return None
+                if self.db.execute("SELECT 1 FROM deliveries WHERE account_id=? AND conversation_id=? AND " + delivery_blocking_sql(queued=False),(aid,cid)).fetchone(): return None
                 if self.db.execute("SELECT 1 FROM deliveries WHERE run_id=? AND part_index<? AND status<>'sent'",(rid,part)).fetchone(): return None
                 attempt=uuid4().hex
                 self.db.execute("UPDATE deliveries SET status='sending',attempts=attempts+1,code=NULL WHERE run_id=? AND part_index=?",(rid,part))

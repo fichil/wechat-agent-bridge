@@ -675,7 +675,11 @@ class Deployment:
             activated = True
             write(root / 'transaction.json', {**request, 'previous': current['commit'], 'activated': True})
             (data / 'deployment-hold.json').unlink()
-            wait_healthy(root, request['commit'], active=True, timeout=45)
+            # An explicit reply recovery validates a full database backup before
+            # starting business workers; large archives need the startup budget.
+            activation_timeout = (BACKEND_STARTUP_TIMEOUT_SECONDS + 120
+                                  if (data / 'reply-recovery-request.json').is_file() else 45)
+            wait_healthy(root, request['commit'], active=True, timeout=activation_timeout)
             return self.complete(request, current)
         except Exception as error:
             if stopped and current:
