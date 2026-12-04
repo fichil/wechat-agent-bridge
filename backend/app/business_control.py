@@ -46,6 +46,8 @@ class BusinessControl:
         if not self.active:
             self.bridge.store.deployment_hold = (self.data / 'deployment-hold.json').is_file()
             if not self.bridge.store.deployment_hold:
+                from .reply_recovery import apply_startup_request
+                apply_startup_request(self.bridge.store, self.data)
                 if self.monitor: self.bridge.start_monitor()
                 if self.ai_auto: self.ai.start_automatic()
                 if self.send_auto: self.sender.start_automatic()

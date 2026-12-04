@@ -37,6 +37,9 @@ const deliveryReasons: Record<string, string> = {
   native_media_invalid: "待发送媒体校验失败，尚未提交微信",
   native_result_uncertain: "提交后未取得确定结果，需要核对微信",
   send_interrupted: "服务在发送结果确认前中断，需要核对微信",
+  send_unknown_isolated: "已自动隔离本条未知回复，不会重发，新消息可继续处理",
+  unknown_reply_stopped: "本条回复有分段结果未知，已停止其余分段",
+  reply_recovery_cutoff: "恢复前的积压回复已停止，仅处理恢复后的新消息",
   ai_disabled: "会话自动回复已关闭",
   group_proactive_disabled: "群聊主动调用已关闭",
   user_confirmed: "已由你核对确认",
@@ -364,7 +367,18 @@ onBeforeUnmount(() => {
           v-if="run.delivery?.status === 'unknown'"
           class="conversation-alert"
         >
-          该回复可能已发出，已暂停此会话后续自动回复。请先在微信核对，避免重复发送。
+          <template
+            v-if="
+              run.delivery.parts?.some(
+                (part) => part.code === 'send_unknown_isolated',
+              )
+            "
+          >
+            该回复结果仍不确定，已保留记录且不会重发。发送通道恢复后，新消息可继续自动回复。
+          </template>
+          <template v-else>
+            该回复可能已发出，不会自动重发。正在等待发送通道空闲，随后自动恢复新消息处理。
+          </template>
           <div class="editor-actions">
             <ElButton
               :disabled="busy"
