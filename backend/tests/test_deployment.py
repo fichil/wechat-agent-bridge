@@ -66,6 +66,18 @@ class DeploymentTests(unittest.TestCase):
             stop.assert_not_called()
         self.assertEqual(read(self.root / 'current.json')['commit'], self.old)
 
+    def test_explicit_reply_recovery_allows_backup_before_business_activation(self):
+        write(self.root / 'data/reply-recovery-request.json', dict(mode='new_messages_only'))
+        def healthy(root, commit, *, active, **kwargs):
+            if active and commit == self.new and kwargs.get('timeout', 1800) < 120:
+                raise TimeoutError('synthetic large-archive backup needs 120 seconds')
+        with patch('bridge_portable.deploy.stop'), patch('bridge_portable.deploy.start_task'), \
+             patch('bridge_portable.deploy.wait_healthy', side_effect=healthy):
+            result = self.manager.apply(self.request)
+        self.assertEqual(result['stage'], 'succeeded')
+        self.assertEqual(read(self.root / 'current.json')['commit'], self.new)
+        self.assertEqual(self.evidence(), ['preserve'])
+
     def test_busy_console_blocks_deployment_without_stranding_recovery(self):
         with patch('bridge_portable.deploy.close_launcher', side_effect=RuntimeError('operation in progress')), \
              patch('bridge_portable.deploy.stop') as stop:

@@ -69,6 +69,8 @@ $controller = 'C:\Apps\WeChatAgentBridge\controller'
 
 用户明确选择不补发积压时，可在下一次部署启动前为现有 data 创建一次请求：`python -m backend.app.reply_recovery --data <现有data目录> --request-id <唯一任务标识>`。该命令只创建 `reply-recovery-request.json`，不更改在线数据库。请求有效期为 24 小时；同名已有请求不会被覆盖。
 
+存在该请求时，部署激活等待使用完整启动窗口，让大数据库的备份及校验完成后再启动业务，避免被普通激活的 45 秒限制提前回退。
+
 后台在部署阻挡解除、所有业务调度启动之前，先校验并备份数据库，再原子设置恢复时间、水位及处理代次，封存旧触发和未提交任务。历史、记忆、启用状态、未知发送及其尝试次数保留；延迟到达的旧消息不生成新回复。`metadata` 中的 `reply-recovery:<request-id>` 保存分界时间、备份哈希和受影响会话。重复启动只读取原回执，不移动分界；请求无效或备份失败时不启动业务。常规部署没有该请求，不会丢弃正常待处理消息。
 
 参考：[GitHub Actions 部署](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/control-deployments)、[Windows 交互式任务](https://learn.microsoft.com/en-us/windows/win32/taskschd/schtasks)。文件传输使用 AsyncSSH SFTP，远程控制使用原生 OpenSSH，服务生命周期由 Windows 任务承接。
