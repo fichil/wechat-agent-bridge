@@ -53,7 +53,7 @@ export const useAiConfigStore = defineStore("ai-config", () => {
         event.type === "ready" ||
         event.type === "resync" ||
         event.resources?.some((r) =>
-          ["api_profiles", "ai_defaults"].includes(r),
+          ["api_profiles", "api_verifications", "ai_defaults"].includes(r),
         )
       )
         void load();

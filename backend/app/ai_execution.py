@@ -8,7 +8,7 @@ from .ai_execution_storage import stamp
 from .conversations import ConversationError
 from .message_models import ImageRequest
 from . import secret_protection
-from .diagnostics import log_context
+from .diagnostics import log_context, sanitize
 
 class AiExecution:
     def __init__(self, store, bridge, provider=None, automatic=True, speech_provider=None):
@@ -33,7 +33,7 @@ class AiExecution:
             self.thread = threading.Thread(target=self.loop, name="ai-scheduler", daemon=True)
             self.thread.start()
 
-    def submit(self, key, work):
+    def submit(self, key, work, *, wake_scheduler=True):
         with self.lock:
             if self.stopped.is_set() or self.update_draining:
                 raise ConversationError("service_stopping", "服务正在停止。", 503)
@@ -46,7 +46,8 @@ class AiExecution:
             finally:
                 with self.lock:
                     self.pending.discard(key)
-                self.wake.set()
+                if wake_scheduler:
+                    self.wake.set()
         self.executor.submit(run)
 
     def start_profile(self, fields=None, key=None, identity=None, expected=None):
@@ -93,6 +94,36 @@ class AiExecution:
             self.store.api_task(task["task_id"], task)
             self.store.log_application(task["task_id"], task)
         self.submit("profile:"+task["task_id"], work)
+        return task.copy()
+
+    def start_profile_image(self, identity, expected):
+        fields, key = self.store.ai_secret(identity, expected)
+        task = dict(task_id=uuid4().hex, operation='test_image', status='queued',
+                    profile_id=identity, started_at=stamp())
+        def work():
+            task['status'] = 'running'
+            self.store.api_task(task['task_id'], task)
+            try:
+                settings = self.store.ai_settings()
+                with log_context(self.store, task_id=task['task_id'], trigger='test_image', operation='test_image',
+                                 profile_id=identity, profile_revision=expected, settings_revision=settings['revision']):
+                    result = self.provider.test_image(fields, key, settings['instructions'], fields['verification']['output_mode'])
+                self.store.save_image_verification(identity, expected, result, task)
+            except ConversationError as exc:
+                task.update(status='failed', error=exc.code, message=sanitize(exc.message, (key,)))
+            except Exception:
+                task.update(status='failed', error='ai_test_failed', message='图片测试无法完成，验证结果未保存。')
+            task['completed_at'] = stamp()
+            self.store.api_task(task['task_id'], task)
+            self.store.log_application(task['task_id'], task)
+        pending_key = 'profile-image:' + identity
+        with self.lock:
+            if self.stopped.is_set() or self.update_draining:
+                raise ConversationError('service_stopping', '服务正在停止。', 503)
+            if pending_key in self.pending:
+                raise ConversationError('api_test_in_progress', '该接口的图片测试正在进行，请等待结果。', 409)
+            self.store.api_task(task['task_id'], task)
+            self.submit(pending_key, work, wake_scheduler=False)
         return task.copy()
 
     def start(self, aid, cid, request_id, trigger="manual"):

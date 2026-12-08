@@ -125,6 +125,7 @@ API 配置包含名称、服务商、协议、基础地址、模型名和密钥�
 | `/conversation-preferences/update` | 身份、`expected_revision`、待修改字段 | 保存会话配置，不修改省略的字段 |
 | `/api-profiles/query` | `{}` | 全局 API 配置、密钥可读状态、引用数量和服务商预设 |
 | `/api-profiles/get` | `profile_id` | 单个配置，不含密钥 |
+| `/api-profiles/test-image` | `profile_id/expected_revision` | 异步合成图片验证；通过 `/api-profiles/tasks/query` 查询结果。只更新图片能力及 `vision_test` 诊断，保留文字、语音与配置修订号，不唤醒会话或发送消息 |
 | `/api-profiles/create` | `name/provider/protocol/base_url/model/api_key`，可选 `anthropic_version/workspace_id` | 新建配置，201；密钥加密保存 |
 | `/api-profiles/update` | `profile_id/expected_revision`、完整配置字段，可省略 `api_key` | 更新配置；省略密钥表示保留，空值拒绝 |
 | `/api-profiles/delete` | `profile_id/expected_revision` | 删除未使用配置，默认引用同步清空 |

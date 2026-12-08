@@ -9,7 +9,7 @@ from email.utils import parsedate_to_datetime
 from uuid import uuid4
 import httpx
 from .conversations import ConversationError
-from .diagnostics import Capture, CONTEXT, log_context
+from .diagnostics import Capture, CONTEXT, log_context, sanitize
 from .ai_timeouts import CONNECT_SECONDS, DEFAULT_RESPONSE_SECONDS, response_seconds
 from .reply_media import REPLY_INSTRUCTIONS, MAX_RESPONSE, DATA_URI, parse_reply
 from .role_evolution import read_role_patch, merge_role_patch
@@ -337,15 +337,31 @@ class Provider:
             except ConversationError as exc:
                 if exc.code != "ai_format_unsupported" or index == len(modes)-1:
                     raise
-        # Independent optional vision probe; no user image or conversation is sent.
+        vision_test = self.test_image(profile, key, instructions, mode)
+        return dict(status="passed", vision=vision_test['status'], vision_test=vision_test,
+                    output_mode=mode, tested_at=datetime.now(timezone.utc).isoformat(),
+                    latency_ms=int((time.monotonic()-started)*1000), error=None, message=None)
+
+    def test_image(self, profile, key, instructions, mode):
+        """One synthetic image request; no text/speech test or business state."""
+        from datetime import datetime, timezone
         from PIL import Image, ImageDraw
+        tested_at = datetime.now(timezone.utc).isoformat()
+        started = time.monotonic()
         picture = Image.new("RGB", (160, 160), "white")
         ImageDraw.Draw(picture).rectangle((30, 30, 130, 130), fill="red")
         output = io.BytesIO()
         picture.save(output, format="PNG")
-        envelope["messages"][0]["content"] = {"text": "请识别图中方块颜色，用英文颜色名写入 reply。", "image": {
-            "mime_type": "image/png", "data_base64": base64.b64encode(output.getvalue()).decode()}}
-        vision = "unverified"
+        envelope = dict(request_id=uuid4().hex, instructions=instructions,
+            role_card_edit_allowed=False, reply_allowed=True, reply_required=True,
+            character_card={"spec": "chara_card_v2", "spec_version": "2.0", "data": {
+                "name": "合成测试角色", "description": "用于图片能力测试", "personality": "",
+                "scenario": "", "first_mes": "", "mes_example": ""}},
+            memory="合成图片测试记忆", messages=[dict(message_id="test", sent_at=tested_at,
+                sender={"nickname": "合成测试"}, is_self=False, type="image",
+                content={"text": "请识别图中方块颜色，只用一个英文颜色名写入 reply，不加解释。", "image": {
+                    "mime_type": "image/png", "data_base64": base64.b64encode(output.getvalue()).decode()}})])
+        verification = dict(status="unverified", tested_at=tested_at, error=None, message=None)
         try:
             context = CONTEXT.get()
             if context:
@@ -353,10 +369,12 @@ class Provider:
                     result = self.generate(profile, key, envelope, mode)
             else:
                 result = self.generate(profile, key, envelope, mode)
-            if "red" in result["reply"].lower():
-                vision = "supported"
+            if result['reply'].strip().rstrip('.!。！').strip().casefold() == 'red':
+                verification['status'] = 'supported'
+            else:
+                verification.update(error='ai_vision_test_mismatch', message='图片识别结果未通过验证，图片能力仍未确认。')
         except ConversationError as exc:
-            if exc.code == "ai_vision_unsupported":
-                vision = "unsupported"
-        return dict(status="passed", vision=vision, output_mode=mode, tested_at=datetime.now(timezone.utc).isoformat(),
-                    latency_ms=int((time.monotonic()-started)*1000), error=None, message=None)
+            verification.update(status='unsupported' if exc.code == 'ai_vision_unsupported' else 'unverified',
+                                error=exc.code, message=sanitize(exc.message, (key,)))
+        verification['latency_ms'] = int((time.monotonic()-started)*1000)
+        return verification

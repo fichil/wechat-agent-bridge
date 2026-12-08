@@ -5,7 +5,7 @@ import hashlib
 import json
 import time
 from uuid import uuid4
-from .ai_execution_models import DEFAULT_INSTRUCTIONS
+from .ai_execution_models import DEFAULT_INSTRUCTIONS, ImageVerification
 from .conversations import ConversationError
 from .role_storage import conflict
 from . import secret_protection
@@ -113,12 +113,34 @@ class AiExecutionStoreMixin:
             self._ai_notify()
         self.call(write)
 
+    def save_image_verification(self, profile_id, expected, result, task=None):
+        """Merge only image evidence without invalidating or scheduling conversations."""
+        result = ImageVerification.model_validate(result).model_dump()
+        def write():
+            with self.db:
+                self.db.execute('BEGIN IMMEDIATE')
+                if self._profile(profile_id)['revision'] != expected:
+                    conflict()
+                verification = self._verification(profile_id, expected)
+                verification.update(vision=result['status'], vision_test=result)
+                self.db.execute('INSERT OR REPLACE INTO api_verifications VALUES(?,?,?)',
+                                (profile_id, expected, pack(verification)))
+                if task is not None:
+                    task.update(status='completed' if result['status'] == 'supported' else 'failed',
+                                verification=verification, error=result['error'], message=result['message'],
+                                completed_at=stamp())
+                    self.db.execute('UPDATE api_tasks SET payload=? WHERE task_id=?', (pack(task), task['task_id']))
+            self.notify(dict(type='changed', resources=['api_verifications', 'api_tasks']))
+            return verification
+        return self.call(write)
+
     def api_task(self, task_id, value=None):
         def query():
             if value is not None:
                 with self.db:
                     self.db.execute("INSERT OR REPLACE INTO api_tasks VALUES(?,?)", (task_id, pack(value)))
-                self.notify(dict(type="changed", resources=["api_tasks", "api_profiles"]))
+                resources = ['api_tasks'] if value.get('operation') == 'test_image' else ['api_tasks', 'api_profiles']
+                self.notify(dict(type="changed", resources=resources))
             row = self.db.execute("SELECT payload FROM api_tasks WHERE task_id=?", (task_id,)).fetchone()
             if row is None:
                 raise ConversationError("ai_task_not_found", "测试任务不存在。", 404)

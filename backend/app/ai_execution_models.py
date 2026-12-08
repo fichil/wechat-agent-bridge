@@ -61,10 +61,18 @@ class AiSettingsUpdate(JsonRequest):
     instructions: str = Field(min_length=1, max_length=16000)
     expected_revision: int = Field(ge=0)
 
+class ImageVerification(BaseModel):
+    status: Literal["supported", "unsupported", "unverified"]
+    tested_at: str
+    latency_ms: int = Field(ge=0)
+    error: str | None = None
+    message: str | None = None
+
 class Verification(BaseModel):
     speech: SpeechVerification = Field(default_factory=SpeechVerification)
     status: Literal["unverified", "passed", "failed"] = "unverified"
     vision: Literal["supported", "unsupported", "unverified"] = "unverified"
+    vision_test: ImageVerification | None = None
     output_mode: Literal["schema", "json", "prompt"] = "schema"
     tested_at: str | None = None
     latency_ms: int | None = None
@@ -81,7 +89,7 @@ class ProfileTest(JsonRequest):
 class ProfileTask(BaseModel):
     task_id: str
     status: Literal["queued", "running", "completed", "failed"]
-    operation: Literal["create", "update", "test"]
+    operation: Literal["create", "update", "test", "test_image"]
     profile_id: str | None = None
     started_at: str
     completed_at: str | None = None
