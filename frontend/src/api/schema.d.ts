@@ -701,6 +701,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/api-profiles/test-image": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Test Profile Image */
+        post: operations["test_profile_image_api_v1_api_profiles_test_image_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/api-profiles/tasks/query": {
         parameters: {
             query?: never;
@@ -2247,6 +2264,22 @@ export interface components {
             /** Message Id */
             message_id: string;
         };
+        /** ImageVerification */
+        ImageVerification: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "supported" | "unsupported" | "unverified";
+            /** Tested At */
+            tested_at: string;
+            /** Latency Ms */
+            latency_ms: number;
+            /** Error */
+            error?: string | null;
+            /** Message */
+            message?: string | null;
+        };
         /** Instance */
         Instance: {
             /** Pid */
@@ -3167,7 +3200,7 @@ export interface components {
              * Operation
              * @enum {string}
              */
-            operation: "create" | "update" | "test";
+            operation: "create" | "update" | "test" | "test_image";
             /** Profile Id */
             profile_id?: string | null;
             /** Started At */
@@ -3720,6 +3753,7 @@ export interface components {
              * @enum {string}
              */
             vision: "supported" | "unsupported" | "unverified";
+            vision_test?: components["schemas"]["ImageVerification"] | null;
             /**
              * Output Mode
              * @default schema
@@ -8316,6 +8350,120 @@ export interface operations {
         };
     };
     test_profile_api_v1_api_profiles_test_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProfileTest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfileTask"];
+                };
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unauthorized */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Not Found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unsupported Media Type */
+            415: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Unprocessable Entity */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Too Many Requests */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Internal Server Error */
+            500: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+            /** @description Service Unavailable */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiError"];
+                };
+            };
+        };
+    };
+    test_profile_image_api_v1_api_profiles_test_image_post: {
         parameters: {
             query?: never;
             header?: never;

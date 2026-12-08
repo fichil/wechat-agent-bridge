@@ -412,6 +412,10 @@ def create_app(probe: AccountProbe = discover_local_accounts, *, conversation_re
     def test_profile(body: ProfileTest, request: Request):
         return request.app.state.ai.start_profile(identity=body.profile_id, expected=body.expected_revision)
 
+    @app.post("/api/v1/api-profiles/test-image", response_model=ProfileTask, status_code=202, responses=failures)
+    def test_profile_image(body: ProfileTest, request: Request):
+        return request.app.state.ai.start_profile_image(body.profile_id, body.expected_revision)
+
     @app.post("/api/v1/api-profiles/tasks/query", response_model=ProfileTask, responses=failures)
     def profile_task(body: TaskQuery, request: Request):
         return request.app.state.store.api_task(body.task_id)
