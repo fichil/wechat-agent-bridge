@@ -8,6 +8,7 @@ from uuid import uuid4
 from .ai_execution_models import DEFAULT_INSTRUCTIONS, ImageVerification
 from .conversations import ConversationError
 from .role_storage import conflict
+from .reply_timing import note_request
 from . import secret_protection
 
 _UNLOADED = object()
@@ -557,12 +558,7 @@ class AiExecutionStoreMixin:
                 run['http_attempt_count'] = run.get('http_attempt_count', 0) + 1
                 run['request_started_at'] = stamp()
                 run.setdefault('timings_ms', {}).pop('model_request', None)
-                if run.get('processing_type') == 'realtime_reply' and run.get('reply_trigger_ids'):
-                    placeholders = ','.join('?' for _ in run['reply_trigger_ids'])
-                    observed = self.db.execute('SELECT min(observed_at) FROM group_message_eligibility WHERE message_id IN ('+placeholders+')', run['reply_trigger_ids']).fetchone()[0]
-                    if observed is not None:
-                        run['received_at'] = datetime.fromtimestamp(observed, timezone.utc).isoformat()
-                        run.setdefault('timings_ms', {})['received_to_request'] = max(0, round((time.time()-observed)*1000, 3))
+                note_request(self.db, run)
                 if 'route_candidates' in run:
                     if run['profile_id'] in run['route_tried']:
                         run['retry_count'] += 1

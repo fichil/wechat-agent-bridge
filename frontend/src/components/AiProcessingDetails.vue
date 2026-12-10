@@ -41,4 +41,16 @@ function seconds(value?: number) {
     }}
     · 生成至发送：{{ seconds(timings.generated_to_sent) }}
   </p>
+  <p
+    v-if="
+      timings &&
+      (timings.received_to_first_sent !== undefined ||
+        timings.generated_to_first_sent !== undefined)
+    "
+    class="settings-note"
+    aria-label="首条回复耗时"
+  >
+    接收至首条确认发送：{{ seconds(timings.received_to_first_sent) }} ·
+    生成至首条确认发送：{{ seconds(timings.generated_to_first_sent) }}
+  </p>
 </template>

@@ -14,7 +14,7 @@ def remove_v5(db, preferences=True):
 
 def remove_v7(db):
     remove_v8(db)
-    for table in ('delivery_attempts','deliveries','reply_triggers','delivery_sessions'):
+    for table in ('delivery_attempts','deliveries','private_reply_observations','reply_triggers','delivery_sessions'):
         db.execute('DROP TABLE IF EXISTS '+table)
     db.execute('DELETE FROM schema_migrations WHERE version=7')
 
