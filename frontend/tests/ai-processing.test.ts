@@ -3,6 +3,18 @@ import { describe, expect, it } from "vitest";
 import AiProcessingDetails from "../src/components/AiProcessingDetails.vue";
 
 describe("回复阶段耗时", () => {
+  it("keeps the first confirmed part separate from the whole reply", () => {
+    const wrapper = mount(AiProcessingDetails, {
+      props: {
+        timings: { generated_to_first_sent: 1200, generated_to_sent: 6400 },
+      },
+    });
+    expect(wrapper.get('[aria-label="首条回复耗时"]').text()).toContain(
+      "接收至首条确认发送：未记录",
+    );
+    expect(wrapper.text()).toContain("生成至首条确认发送：1.2 秒");
+    expect(wrapper.text()).toContain("生成至发送：6.4 秒");
+  });
   it("shows persisted role creation and later updates without exposing patch JSON", async () => {
     const change = {
       action: "created" as const,

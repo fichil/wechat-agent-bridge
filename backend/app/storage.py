@@ -271,6 +271,11 @@ class Store(VoiceServiceStoreMixin, VoiceStoreMixin, MediaStoreMixin, AccountLif
         upgrade_v11(self.db)
         upgrade_v12(self.db)
         upgrade_v13(self.db)
+        # Older v13 builds use positional INSERTs into reply_triggers. Keep its
+        # shape intact so rollback still captures replies in the same database.
+        self.db.execute('CREATE TABLE IF NOT EXISTS private_reply_observations('
+                        'message_id TEXT PRIMARY KEY REFERENCES reply_triggers(message_id) ON DELETE CASCADE,'
+                        'observed_at REAL NOT NULL)')
         self._log_indexes()
         # Additive indexes keep schema 12 and old releases compatible. Explicitly
         # select these covering indexes: SQLite otherwise prefers the unique key.

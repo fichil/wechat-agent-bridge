@@ -6,6 +6,7 @@ import time
 import unicodedata
 from uuid import uuid4
 from .conversations import ConversationError
+from .reply_timing import note_first_sent
 
 REPLY_FORMAT_VERSION = 3
 ISOLATED_UNKNOWN = 'send_unknown_isolated'
@@ -137,6 +138,9 @@ class DeliveryStoreMixin:
         if inserted:
             if source.endswith('@chatroom'):
                 self._group_silence_round(aid, cid)
+            else:
+                self.db.execute('INSERT INTO private_reply_observations VALUES(?,?)',
+                                (item['message_id'], time.time()))
             if not pending:
                 self.db.execute('UPDATE delivery_sessions SET last_trigger_at=? WHERE account_id=? AND conversation_id=?',(time.time(),aid,cid))
             # A history refresh may have memorized this message before the live cursor reaches it.
@@ -301,20 +305,31 @@ class DeliveryStoreMixin:
                 archive=self._corroborate_delivery(job,result.get('evidence',{}))
                 if not archive: state,code='unknown','native_result_uncertain'
             with self.db:
-                self.db.execute("UPDATE delivery_attempts SET status=?,code=?,completed_at=? WHERE attempt_id=? AND status='sending'",(state,code,stamp(),job['attempt_id']))
+                confirmed = stamp()
+                recorded = self.db.execute("UPDATE delivery_attempts SET status=?,code=?,completed_at=? WHERE attempt_id=? AND status='sending'",(state,code,confirmed,job['attempt_id'])).rowcount
                 if state=='failed' and code in ('source_offline','native_unavailable','native_busy','source_identity_changed','native_acceptance_required','native_version_unsupported'):
                     current=self._preferences(job['account_id'],job['conversation_id'])
                     state='queued' if current['ai_enabled'] and self._ai_session(job['account_id'],job['conversation_id'])['epoch']==job['epoch'] else 'cancelled'
                 self.db.execute("UPDATE deliveries SET status=?,code=?,confirmation=?,archive_message_id=COALESCE(?,archive_message_id) WHERE run_id=? AND part_index=? AND status='sending'",(state,code,('native_archive' if archive else 'native') if state=='sent' else None,archive,job['run_id'],job['part_index']))
-                if state == 'sent' and not self.db.execute("SELECT 1 FROM deliveries WHERE run_id=? AND status!='sent'", (job['run_id'],)).fetchone():
+                last = state == 'sent' and recorded and not self.db.execute(
+                    "SELECT 1 FROM deliveries WHERE run_id=? AND status!='sent'", (job['run_id'],)).fetchone()
+                if state == 'sent' and recorded and (job['part_index'] == 0 or last):
                     record = self.db.execute('SELECT payload FROM ai_runs WHERE run_id=?', (job['run_id'],)).fetchone()
                     if record:
                         run = json.loads(record[0])
-                        run['sent_at'] = stamp()
-                        if run.get('completed_at'):
-                            run.setdefault('timings_ms', {})['generated_to_sent'] = max(0, round((datetime.fromisoformat(run['sent_at']) - datetime.fromisoformat(run['completed_at'])).total_seconds() * 1000, 3))
-                        self._ai_write_run(run)
-                        completed_run = run
+                        if job['part_index'] == 0:
+                            note_first_sent(run, confirmed)
+                        if last:
+                            run['sent_at'] = confirmed
+                            if run.get('completed_at'):
+                                run.setdefault('timings_ms', {})['generated_to_sent'] = max(0, round((datetime.fromisoformat(confirmed) - datetime.fromisoformat(run['completed_at'])).total_seconds() * 1000, 3))
+                            completed_run = run
+                            self._ai_write_run(run)
+                        elif run.get('first_sent_at'):
+                            # Timing only: do not repeat terminal run cleanup between parts.
+                            self.db.execute("UPDATE ai_runs SET payload=json_set(payload,'$.first_sent_at',?,"
+                                            "'$.timings_ms',json(?)) WHERE run_id=?",
+                                            (run['first_sent_at'],json.dumps(run['timings_ms']),job['run_id']))
                 event=self._ai_touch(job['account_id'],job['conversation_id'],[])
             self.notify(event)
             return completed_run
