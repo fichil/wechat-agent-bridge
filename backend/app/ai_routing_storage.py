@@ -1,8 +1,10 @@
 """Per-run Agent routing; all helpers run on the SQL owner thread."""
 import json
+import math
 import time
 
 from .ai_execution_storage import pack, stamp
+from .ai_timeouts import DEFAULT_RESPONSE_SECONDS
 from .conversations import ConversationError
 
 
@@ -59,8 +61,26 @@ class AiRoutingStoreMixin:
             return None
         return profile
 
+    def _openai_retry_seconds(self, profile):
+        # Use recent real first-attempt successes for this exact profile version.
+        rows = self.db.execute("""
+            SELECT json_extract(payload,'$.duration_ms') FROM diagnostic_logs
+            WHERE category='ai' AND status='completed' AND task_id IS NOT NULL
+              AND json_extract(payload,'$.operation')='conversation'
+              AND json_extract(payload,'$.profile_id')=? AND json_extract(payload,'$.profile_revision')=?
+              AND json_extract(payload,'$.model')=? AND json_extract(payload,'$.attempt_count')=1
+              AND json_extract(payload,'$.duration_ms')>0
+              AND started_at>=strftime('%Y-%m-%dT%H:%M:%S','now','-7 days')
+            ORDER BY started_at DESC LIMIT 100
+        """, (profile['profile_id'], profile['revision'], profile['model']))
+        durations = sorted(row[0] for row in rows)
+        if len(durations) < 10:
+            return None
+        p90 = durations[math.ceil(len(durations) * .9) - 1]
+        return min(DEFAULT_RESPONSE_SECONDS, math.ceil(p90 / 1000) + 2)
+
     def _schedule_route_retry(self, run, error):
-        """Try untouched candidates immediately, then share a finite retry budget."""
+        """Charge repeat attempts to the run's existing retry budget."""
         self._route_attempt_result(run, 'failed', error.code)
         row = self.db.execute('SELECT payload FROM ai_request_snapshots WHERE run_id=?', (run['run_id'],)).fetchone()
         if error.code not in FAILOVER_ERRORS or not row:
@@ -85,6 +105,21 @@ class AiRoutingStoreMixin:
         available = [p for c in ordered if (p := self._route_candidate(c, vision)) is not None]
         chosen = next((p for p in available if p['profile_id'] not in run['route_tried']), None)
         delay = 0
+        primary = next((p for p in available if p['profile_id'] == pid), None)
+        run.pop('openai_retry_until', None)
+        if (chosen and primary and primary['provider'] == 'openai'
+                and pid == run.get('route_configuration', {}).get('profile_id')
+                and run.get('attempt_count') == 1 and getattr(error, 'connect_retry', False)
+                and not run.get('openai_retry_used') and run['retry_count'] < run['max_retries']):
+            seconds = self._openai_retry_seconds(primary)
+            if seconds:
+                failed_at = error.connect_failed_at
+                now = time.time()
+                retry_at = failed_at + max(2, getattr(error, 'retry_after', 0))
+                if max(now, retry_at) < failed_at + seconds:
+                    chosen = primary
+                    delay = max(0, retry_at - now)
+                    run.update(openai_retry_used=True, openai_retry_until=failed_at + seconds)
         if chosen is None:
             if run.get('capacity_failures'):
                 return False

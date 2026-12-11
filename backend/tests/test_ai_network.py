@@ -1,4 +1,7 @@
 import json
+import asyncio
+import time
+import ssl
 import unittest
 from unittest.mock import patch
 
@@ -6,9 +9,65 @@ import httpx
 
 from backend.app.ai_provider import Provider
 from backend.app.conversations import ConversationError
+from backend.app.diagnostics import log_context
 
 
 class AiNetworkTests(unittest.TestCase):
+    def test_official_conversations_share_a_client_until_profile_or_proxy_changes(self):
+        profile = dict(provider="openai", profile_id="primary", revision=3)
+        url = "https://api.openai.com/v1/responses"
+        seen_cookies = []
+        def respond(request):
+            seen_cookies.append(request.headers.get("cookie"))
+            return httpx.Response(200, headers={"set-cookie": "session=synthetic; Path=/"})
+        provider = Provider(httpx.MockTransport(respond), reuse_openai_connections=True)
+        try:
+            with log_context(None, operation="conversation"), patch("backend.app.ai_provider.getproxies", return_value={}) as proxies:
+                with provider._client(profile, url) as first:
+                    first.post(url)
+                with provider._client(profile, url) as second:
+                    self.assertIs(first, second)
+                    second.post(url)
+                self.assertEqual(seen_cookies, [None, None])
+                proxies.return_value = {"https": "http://localhost:12345"}
+                with provider._client(profile, url) as third:
+                    self.assertIsNot(first, third)
+                    self.assertTrue(first.is_closed)
+                with provider._client(dict(profile, revision=4), url) as fourth:
+                    self.assertIsNot(third, fourth)
+                with provider._client(profile, "https://other.invalid/v1") as other:
+                    self.assertIsNot(fourth, other)
+                self.assertTrue(other.is_closed)
+        finally:
+            provider.close()
+        self.assertTrue(fourth.is_closed)
+
+    def test_connect_error_is_eligible_before_http_but_invalid_certificate_is_not(self):
+        profile = dict(provider="openai", protocol="openai_responses", base_url="https://synthetic.invalid/v1", model="test")
+        for cause, eligible in [(ConnectionResetError(), True), (ssl.SSLCertVerificationError(), False)]:
+            with self.subTest(cause=cause):
+                def fail(request):
+                    raise httpx.ConnectError("synthetic") from cause
+                with self.assertRaises(ConversationError) as result:
+                    Provider(httpx.MockTransport(fail)).generate(profile, "", dict(instructions="", messages=[]), "schema")
+                self.assertEqual(getattr(result.exception, "connect_retry", False), eligible)
+
+    def test_preferred_retry_cancels_stalled_http_exchange(self):
+        cancelled = []
+        async def stall(request):
+            try:
+                await asyncio.sleep(10)
+            finally:
+                cancelled.append(True)
+        profile = dict(provider="openai", protocol="openai_responses", base_url="https://synthetic.invalid/v1",
+                       model="test", openai_retry_until=time.time() + .3)
+        started = time.monotonic()
+        with self.assertRaises(ConversationError) as result:
+            Provider(httpx.MockTransport(stall)).generate(profile, "", dict(instructions="", messages=[]), "schema")
+        self.assertEqual(result.exception.code, "ai_network_error")
+        self.assertEqual(cancelled, [True])
+        self.assertLess(time.monotonic()-started, 3)
+
     def generate_after(self, provider, elapsed):
         calls = []
 

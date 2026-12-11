@@ -1,10 +1,19 @@
 """Stateless protocol adapters. Secrets never enter returned data or exceptions."""
 import base64
+import asyncio
+from contextlib import contextmanager
 from copy import deepcopy
 import io
 import json
 import time
 import math
+import errno
+import socket
+import ssl
+import threading
+from urllib.request import getproxies
+from urllib.parse import urlsplit
+import anyio
 from email.utils import parsedate_to_datetime
 from uuid import uuid4
 import httpx
@@ -51,6 +60,27 @@ def encode(value):
 
 def failure(code, message):
     return ConversationError(code, message, 422)
+
+
+def connect_cause(error):
+    """Expose a fixed category when the transport preserves an OS/TLS cause."""
+    seen = set()
+    while error is not None and id(error) not in seen:
+        seen.add(id(error))
+        if isinstance(error, ssl.SSLCertVerificationError):
+            return "certificate"
+        if isinstance(error, socket.gaierror):
+            return "dns"
+        if isinstance(error, ConnectionRefusedError):
+            return "refused"
+        if isinstance(error, ConnectionResetError):
+            return "reset"
+        if isinstance(error, ssl.SSLError):
+            return "tls"
+        if isinstance(error, OSError) and error.errno in (errno.ENETUNREACH, errno.EHOSTUNREACH):
+            return "unreachable"
+        error = error.__cause__ or error.__context__
+    return None
 
 def normalize_image(data, mime):
     """Use a portable first frame; never change archived originals."""
@@ -227,8 +257,43 @@ def parse_response(protocol, data, *, reply_required=False):
         raise failure("ai_response_invalid", "服务商响应结构不符合所选协议，缺少有效回复字段；记忆未更新。") from None
 
 class Provider:
-    def __init__(self, transport=None):
+    def __init__(self, transport=None, *, reuse_openai_connections=False):
         self.transport = transport
+        self.reuse_openai_connections = reuse_openai_connections
+        self.clients = {}
+        self.clients_lock = threading.Lock()
+
+    @contextmanager
+    def _client(self, profile, url):
+        ctx = CONTEXT.get()
+        if not (self.reuse_openai_connections and ctx and ctx[1].get('operation') == 'conversation'
+                and profile.get('provider') == 'openai' and profile.get('profile_id')
+                and urlsplit(url).hostname == 'api.openai.com'):
+            with httpx.Client(transport=self.transport, follow_redirects=False) as client:
+                yield client
+            return
+        # Each worker owns one client; keep the connection only while the profile
+        # and system proxy match. Cookies and authorization are request-scoped.
+        worker = threading.current_thread()
+        key = (profile['profile_id'], profile.get('revision'), url, sorted(getproxies().items()))
+        with self.clients_lock:
+            previous, client = self.clients.get(worker, (None, None))
+            if previous != key:
+                if client is not None:
+                    client.close()
+                client = httpx.Client(transport=self.transport, follow_redirects=False,
+                                      limits=httpx.Limits(max_keepalive_connections=1, keepalive_expiry=60))
+                self.clients[worker] = (key, client)
+        try:
+            yield client
+        finally:
+            client.cookies.clear()
+
+    def close(self):
+        with self.clients_lock:
+            for _, client in self.clients.values():
+                client.close()
+            self.clients.clear()
 
     def generate(self, profile, key, envelope, mode):
         url, headers, body = build_request(profile, key, envelope, mode)
@@ -247,48 +312,78 @@ class Provider:
             capture.finish(error=failure("ai_execution_failed", "AI 处理未完成。"))
             raise
 
+    async def _read_before_deadline(self, url, headers, body, capture, deadline):
+        # A per-read timeout can restart for each chunk. Cancel the whole exchange
+        # so a slow response cannot keep the primary attempt alive past failover.
+        remaining = deadline - time.time()
+        response = None
+        raw = bytearray()
+        try:
+            if remaining <= 0:
+                raise TimeoutError
+            with anyio.fail_after(remaining):
+                async with httpx.AsyncClient(transport=self.transport, timeout=httpx.Timeout(
+                        remaining, connect=min(remaining, CONNECT_SECONDS)), follow_redirects=False) as client:
+                    async with client.stream("POST", url, headers=headers, content=body) as response:
+                        async for chunk in response.aiter_bytes():
+                            if len(raw) + len(chunk) > MAX_RESPONSE:
+                                capture.response(response, bytes(raw[:2*1024*1024]), True)
+                                raise failure("ai_response_invalid", "AI 响应超过大小上限；记忆未更新。")
+                            raw.extend(chunk)
+            return response, bytes(raw)
+        except (TimeoutError, httpx.HTTPError, OSError) as exc:
+            if response is not None:
+                capture.response(response, bytes(raw), True)
+            if isinstance(exc, TimeoutError):
+                capture.network_error("ResponseDeadlineExceeded", "response", max(0, remaining))
+                raise failure("ai_network_error", "OpenAI 额外等待时间已用尽，准备切换备用配置。") from None
+            raise
+
     def _request(self, profile, url, headers, body, capture, *, reply_required):
         started = time.monotonic()
         response_timeout = response_seconds(profile)
         response, chunks = None, []
         try:
-            with httpx.Client(transport=self.transport,
-                              timeout=httpx.Timeout(DEFAULT_RESPONSE_SECONDS, connect=CONNECT_SECONDS, read=response_timeout),
-                              follow_redirects=False) as client:
-                with client.stream("POST", url, headers=headers, content=body) as response:
-                    chunks, size = [], 0
-                    for chunk in response.iter_bytes():
-                        if time.monotonic()-started > response_timeout:
-                            capture.response(response, b"".join(chunks), True)
-                            capture.network_error("ResponseDeadlineExceeded", "response", response_timeout)
-                            raise failure("ai_network_error", f"AI 响应超过 {response_timeout} 秒等待预算；记忆未更新。")
-                        size += len(chunk)
-                        if size > MAX_RESPONSE:
-                            capture.response(response, (b"".join(chunks)+chunk)[:2*1024*1024], True)
-                            raise failure("ai_response_invalid", "AI 响应超过大小上限；记忆未更新。")
-                        chunks.append(chunk)
-                    raw = b"".join(chunks)
-                    capture.response(response, raw)
-                    if response.status_code >= 300:
-                        # Inspect only in memory; provider text may echo secrets or private input.
-                        detail = raw.decode("utf-8", "replace").lower()
-                        unsupported = response.status_code in (400, 422) and any(s in detail for s in ("not support", "unsupported", "unknown parameter", "unrecognized"))
-                        if unsupported and any(s in detail for s in ("response_format", "json_schema", "output_config", "responsejsonschema", "text.format")):
-                            raise failure("ai_format_unsupported", "此接口不支持指定的结构化输出模式。")
-                        if unsupported and any(s in detail for s in ("image", "vision", "multimodal", "inlinedata")):
-                            raise failure("ai_vision_unsupported", "此模型不支持图片输入。")
-                        names = {401: "认证失败，请检查密钥", 403: "无模型访问权限", 404: "地址或模型不存在", 429: "额度不足或请求受到限流"}
-                        error = failure("ai_provider_error", names.get(response.status_code, "AI 服务拒绝请求或暂不可用")+f"（HTTP {response.status_code}）。")
-                        exhausted = any(marker in detail for marker in ('insufficient_quota','billing_hard_limit_reached','credit balance is too low','余额不足','余额已耗尽'))
-                        error.retryable = not exhausted and (response.status_code in (408,429) or response.status_code >= 500)
-                        error.retry_after = 0
-                        header = response.headers.get('retry-after','')
-                        if error.retryable and header:
-                            try:
-                                delay = float(header) if header.strip().isdigit() else parsedate_to_datetime(header).timestamp()-time.time()
-                                if math.isfinite(delay): error.retry_after = max(0,delay)
-                            except (ValueError,TypeError,OverflowError): pass
-                        raise error
+            deadline = profile.get("openai_retry_until")
+            if deadline is not None:
+                response, raw = asyncio.run(self._read_before_deadline(url, headers, body, capture, deadline))
+            else:
+                with self._client(profile, url) as client:
+                    timeout = httpx.Timeout(DEFAULT_RESPONSE_SECONDS, connect=CONNECT_SECONDS, read=response_timeout)
+                    with client.stream("POST", url, headers=headers, content=body, timeout=timeout) as response:
+                        chunks, size = [], 0
+                        for chunk in response.iter_bytes():
+                            if time.monotonic()-started > response_timeout:
+                                capture.response(response, b"".join(chunks), True)
+                                capture.network_error("ResponseDeadlineExceeded", "response", response_timeout)
+                                raise failure("ai_network_error", f"AI 响应超过 {response_timeout} 秒等待预算；记忆未更新。")
+                            size += len(chunk)
+                            if size > MAX_RESPONSE:
+                                capture.response(response, (b"".join(chunks)+chunk)[:2*1024*1024], True)
+                                raise failure("ai_response_invalid", "AI 响应超过大小上限；记忆未更新。")
+                            chunks.append(chunk)
+                        raw = b"".join(chunks)
+            capture.response(response, raw)
+            if response.status_code >= 300:
+                # Inspect only in memory; provider text may echo secrets or private input.
+                detail = raw.decode("utf-8", "replace").lower()
+                unsupported = response.status_code in (400, 422) and any(s in detail for s in ("not support", "unsupported", "unknown parameter", "unrecognized"))
+                if unsupported and any(s in detail for s in ("response_format", "json_schema", "output_config", "responsejsonschema", "text.format")):
+                    raise failure("ai_format_unsupported", "此接口不支持指定的结构化输出模式。")
+                if unsupported and any(s in detail for s in ("image", "vision", "multimodal", "inlinedata")):
+                    raise failure("ai_vision_unsupported", "此模型不支持图片输入。")
+                names = {401: "认证失败，请检查密钥", 403: "无模型访问权限", 404: "地址或模型不存在", 429: "额度不足或请求受到限流"}
+                error = failure("ai_provider_error", names.get(response.status_code, "AI 服务拒绝请求或暂不可用")+f"（HTTP {response.status_code}）。")
+                exhausted = any(marker in detail for marker in ('insufficient_quota','billing_hard_limit_reached','credit balance is too low','余额不足','余额已耗尽'))
+                error.retryable = not exhausted and (response.status_code in (408,429) or response.status_code >= 500)
+                error.retry_after = 0
+                header = response.headers.get('retry-after','')
+                if error.retryable and header:
+                    try:
+                        delay = float(header) if header.strip().isdigit() else parsedate_to_datetime(header).timestamp()-time.time()
+                        if math.isfinite(delay): error.retry_after = max(0,delay)
+                    except (ValueError,TypeError,OverflowError): pass
+                raise error
             return parse_response(profile["protocol"], json.loads(raw), reply_required=reply_required)
         except (httpx.HTTPError, OSError) as exc:
             if response is not None:
@@ -307,8 +402,13 @@ class Provider:
                 if isinstance(exc, cls):
                     kind, phase, reason = cls.__name__, stage, description
                     break
-            capture.network_error(kind, phase, response_timeout)
-            raise failure("ai_network_error", reason + "；记忆未更新。") from None
+            cause = connect_cause(exc) if phase == "connect" else None
+            error = failure("ai_network_error", reason + "；记忆未更新。")
+            if phase == "connect" and response is None and cause != "certificate":
+                error.connect_retry = True
+                error.connect_failed_at = time.time()
+            capture.network_error(kind, phase, response_timeout, cause)
+            raise error from None
         except (ValueError, UnicodeError):
             raise failure("ai_response_invalid", "AI 返回的内容不是有效 JSON；记忆未更新。") from None
 

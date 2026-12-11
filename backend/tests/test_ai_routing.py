@@ -51,6 +51,53 @@ class RoutingTests(RoleTestCase):
         error.retryable, error.retry_after = retryable, retry_after
         return error
 
+    def seed_openai_latencies(self):
+        for i in range(10):
+            self.store.log_write(dict(task_id=uuid4().hex, category='ai', operation='conversation',
+                                      profile_id=self.profile['profile_id'], profile_revision=self.profile['revision'],
+                                      model=self.profile['model'], attempt_count=1, status='completed',
+                                      duration_ms=1000*(i+1)))
+
+    def start_connect_retry(self):
+        self.configured()
+        backup = self.create_api(name='backup')
+        self.update(self.preferences()['revision'], ai_max_retries=1)
+        self.assertIsNone(self.store.call(lambda: self.store._openai_retry_seconds(self.profile)))
+        self.seed_openai_latencies()
+        self.delta()
+        error = self.failure()
+        error.connect_retry, error.connect_failed_at = True, time.time()
+        with patch.object(self.provider, 'generate', side_effect=error):
+            run = self.begin()
+        self.assertEqual(run['profile_id'], self.profile['profile_id'])
+        self.assertAlmostEqual(run['openai_retry_until'] - error.connect_failed_at, 11)
+        return run, backup
+
+    def test_primary_connect_retry_uses_one_slot_and_creates_one_delivery(self):
+        run, _ = self.start_connect_retry()
+        run = self.step(run)
+        self.assertEqual((run['status'], run['attempt_count'], run['retry_count']), ('completed', 2, 1))
+        self.assertEqual([a['profile_id'] for a in run['profile_attempts']], [self.profile['profile_id']]*2)
+        self.assertEqual(len(self.sql('SELECT * FROM deliveries')), 1)
+
+    def test_failed_preferred_retry_moves_to_unused_backup(self):
+        run, backup = self.start_connect_retry()
+        with patch.object(self.provider, 'generate', side_effect=self.failure()):
+            run = self.step(run)
+        self.assertEqual(run['profile_id'], backup['profile_id'])
+        run = self.step(run)
+        self.assertEqual((run['status'], run['attempt_count'], run['retry_count']), ('completed', 3, 1))
+        self.assertEqual(len(self.sql('SELECT * FROM deliveries')), 1)
+
+    def test_expired_primary_retry_moves_to_backup_without_http_or_budget_charge(self):
+        run, backup = self.start_connect_retry()
+        self.sql("UPDATE ai_runs SET payload=json_set(payload,'$.openai_retry_until',1) WHERE run_id=?", (run['run_id'],))
+        with patch.object(self.provider, 'generate') as generate:
+            run = self.step(run)
+        generate.assert_not_called()
+        self.assertEqual((run['profile_id'], run['attempt_count'], run['retry_count']), (backup['profile_id'], 1, 0))
+        self.assertEqual(self.step(run)['status'], 'completed')
+
     def test_fallback_wraps_and_next_batch_starts_at_explicit_profile(self):
         self.configured()
         b = self.create_api(name='B', provider='anthropic', protocol='anthropic_messages', base_url='https://example.test')

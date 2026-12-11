@@ -13,7 +13,8 @@ from .diagnostics import log_context, sanitize
 class AiExecution:
     def __init__(self, store, bridge, provider=None, automatic=True, speech_provider=None):
         self.store, self.bridge = store, bridge
-        self.provider = provider or Provider()
+        self.provider = provider or Provider(reuse_openai_connections=True)
+        self.owns_provider = provider is None
         self.executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="ai-request")
         self.lock = threading.RLock()
         self.pending = set()
@@ -229,7 +230,10 @@ class AiExecution:
                 profile_id=profile['profile_id'], profile_revision=profile['revision'],
                 operation="conversation", trigger=run["trigger"], memory_revision=run["memory_revision"],
                 role_revision=run["role_revision"], settings_revision=run["settings_revision"]):
-                result = self.provider.generate(profile, key, envelope, mode)
+                request_profile = profile
+                if run.get('openai_retry_until'):
+                    request_profile = dict(profile, openai_retry_until=run['openai_retry_until'])
+                result = self.provider.generate(request_profile, key, envelope, mode)
             if envelope.get('memory_max_chars'):
                 result['memory'] = compact_for_run(self, aid, cid, rid, profile, encrypted_key, mode, 'after', result['memory'])
             duration = round((time.monotonic()-request_started)*1000, 3)
@@ -290,3 +294,5 @@ class AiExecution:
             self.thread.join(timeout=4)
         self.executor.shutdown(wait=True)
         self.speech.close()
+        if self.owns_provider:
+            self.provider.close()

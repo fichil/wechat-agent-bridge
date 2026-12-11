@@ -140,6 +140,9 @@ class AiRetryStoreMixin:
         row = self.db.execute('SELECT payload FROM ai_request_snapshots WHERE run_id=?',(run['run_id'],)).fetchone()
         if not row: return None
         value = json.loads(row[0])
+        deadline = run.get('openai_retry_until')
+        if deadline and time.time() >= deadline:
+            raise ConversationError('ai_network_error', 'OpenAI 额外等待时间已用尽，准备切换备用配置。')
         if run.get('round_id') and 'reply_required' not in value['envelope']:
             value['envelope']['reply_required'] = self._ai_reply_envelope(run)['reply_required']
         if 'route_candidates' in run:

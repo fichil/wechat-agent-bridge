@@ -198,10 +198,12 @@ class Capture:
                 ((data.get("request_id") or data.get("responseId") or data.get("id")) if isinstance(data, dict) else None), (self.key,))), self.details)
 
     @diagnostic_safe
-    def network_error(self, kind, phase, response_timeout):
+    def network_error(self, kind, phase, response_timeout, cause=None):
         if self.log_id:
             # Only fixed classifications; never persist raw exception text or headers.
             self.details["network_error"] = dict(kind=kind, phase=phase, response_timeout_seconds=response_timeout)
+            if cause:
+                self.details["network_error"]["cause"] = cause
 
     @diagnostic_safe
     def finish(self, result=None, error=None):
