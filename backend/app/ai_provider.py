@@ -17,7 +17,7 @@ import anyio
 from email.utils import parsedate_to_datetime
 from uuid import uuid4
 import httpx
-from bridge_paths import DATA
+from bridge_paths import MANAGED_ROOT
 from .conversations import ConversationError
 from .diagnostics import Capture, CONTEXT, log_context, sanitize
 from .ai_timeouts import CONNECT_SECONDS, DEFAULT_RESPONSE_SECONDS, response_seconds
@@ -257,10 +257,15 @@ def parse_response(protocol, data, *, reply_required=False):
     except (KeyError, IndexError, TypeError, ValueError, AttributeError):
         raise failure("ai_response_invalid", "服务商响应结构不符合所选协议，缺少有效回复字段；记忆未更新。") from None
 
+EGRESS_STATE = MANAGED_ROOT / 'maintenance' / 'openai-egress-state.json' if MANAGED_ROOT else None
+
+
 def egress_state():
     # The optional local guard publishes this file atomically in the shared data directory.
+    if EGRESS_STATE is None:
+        return {}
     try:
-        state = json.loads((DATA / 'openai-egress-state.json').read_bytes())
+        state = json.loads(EGRESS_STATE.read_bytes())
         if (isinstance(state, dict) and isinstance(state.get('generation'), str)
                 and isinstance(state.get('checking'), bool) and isinstance(state.get('checked_tasks'), list)
                 and isinstance(state.get('observed_at'), (float, int))):
