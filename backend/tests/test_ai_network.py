@@ -42,6 +42,38 @@ class AiNetworkTests(unittest.TestCase):
             provider.close()
         self.assertTrue(fourth.is_closed)
 
+    def test_switch_invalidates_worker_connection_without_changing_proxy(self):
+        provider = Provider(httpx.MockTransport(lambda _: httpx.Response(200)), reuse_openai_connections=True)
+        profile = dict(provider="openai", profile_id="primary", revision=3)
+        url = "https://api.openai.com/v1/responses"
+        with log_context(None, operation="conversation"), patch("backend.app.ai_provider.egress_state") as state:
+            state.return_value = dict(generation="original", checking=False)
+            with provider._client(profile, url) as old:
+                pass
+            state.return_value = dict(generation="next", checking=True)
+            with provider._client(profile, url) as temporary:
+                self.assertIsNot(old, temporary)
+            self.assertTrue(temporary.is_closed)
+            state.return_value = dict(generation="next", checking=False)
+            with provider._client(profile, url) as active:
+                self.assertTrue(old.is_closed)
+                self.assertIsNot(old, active)
+            with provider._client(profile, url) as subsequent:
+                self.assertIs(subsequent, active)
+        provider.close()
+
+    def test_guard_check_shares_the_existing_retry_deadline(self):
+        sent = []
+        provider = Provider(httpx.MockTransport(lambda req: sent.append(req)))
+        profile = dict(provider="openai", protocol="openai_responses", base_url="https://api.openai.com/v1",
+                       model="test", openai_retry_until=time.time() + .25)
+        checking = dict(generation="next", checking=True, observed_at=time.time(), checked_tasks=[])
+        with log_context(None, operation="conversation", task_id="test"), patch(
+                "backend.app.ai_provider.egress_state", return_value=checking), self.assertRaises(ConversationError) as error:
+            provider.generate(profile, "", dict(instructions="", messages=[]), "schema")
+        self.assertEqual(error.exception.code, "ai_network_error")
+        self.assertEqual(sent, [])
+
     def test_connect_error_is_eligible_before_http_but_invalid_certificate_is_not(self):
         profile = dict(provider="openai", protocol="openai_responses", base_url="https://synthetic.invalid/v1", model="test")
         for cause, eligible in [(ConnectionResetError(), True), (ssl.SSLCertVerificationError(), False)]:

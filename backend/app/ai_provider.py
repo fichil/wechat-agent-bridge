@@ -17,6 +17,7 @@ import anyio
 from email.utils import parsedate_to_datetime
 from uuid import uuid4
 import httpx
+from bridge_paths import DATA
 from .conversations import ConversationError
 from .diagnostics import Capture, CONTEXT, log_context, sanitize
 from .ai_timeouts import CONNECT_SECONDS, DEFAULT_RESPONSE_SECONDS, response_seconds
@@ -256,6 +257,36 @@ def parse_response(protocol, data, *, reply_required=False):
     except (KeyError, IndexError, TypeError, ValueError, AttributeError):
         raise failure("ai_response_invalid", "服务商响应结构不符合所选协议，缺少有效回复字段；记忆未更新。") from None
 
+def egress_state():
+    # The optional local guard publishes this file atomically in the shared data directory.
+    try:
+        state = json.loads((DATA / 'openai-egress-state.json').read_bytes())
+        if (isinstance(state, dict) and isinstance(state.get('generation'), str)
+                and isinstance(state.get('checking'), bool) and isinstance(state.get('checked_tasks'), list)
+                and isinstance(state.get('observed_at'), (float, int))):
+            return state
+    except (OSError, ValueError):
+        pass
+    return {}
+
+
+async def await_egress_check(task):
+    if not task:
+        return
+    # Give the guard two polling intervals to pick up this failure. Once it has
+    # begun checking, the caller's existing hard deadline bounds the entire wait.
+    pickup_until = time.monotonic() + 4
+    while True:
+        state = egress_state()
+        if not state or (not state['checking'] and task in state['checked_tasks']):
+            return
+        if state.get('checking') is not True and time.monotonic() >= pickup_until:
+            return
+        if time.time() - state.get('observed_at', 0) > 90:
+            return
+        await anyio.sleep(.2)
+
+
 class Provider:
     def __init__(self, transport=None, *, reuse_openai_connections=False):
         self.transport = transport
@@ -275,7 +306,13 @@ class Provider:
         # Each worker owns one client; keep the connection only while the profile
         # and system proxy match. Cookies and authorization are request-scoped.
         worker = threading.current_thread()
-        key = (profile['profile_id'], profile.get('revision'), url, sorted(getproxies().items()))
+        route = egress_state()
+        if route.get('checking'):
+            with httpx.Client(transport=self.transport, follow_redirects=False) as client:
+                yield client
+            return
+        key = (profile['profile_id'], profile.get('revision'), url, sorted(getproxies().items()),
+               route.get('generation'))
         with self.clients_lock:
             previous, client = self.clients.get(worker, (None, None))
             if previous != key:
@@ -322,6 +359,12 @@ class Provider:
             if remaining <= 0:
                 raise TimeoutError
             with anyio.fail_after(remaining):
+                ctx = CONTEXT.get()
+                if urlsplit(url).hostname == 'api.openai.com' and ctx:
+                    await await_egress_check(ctx[1].get('task_id'))
+                remaining = deadline - time.time()
+                if remaining <= 0:
+                    raise TimeoutError
                 async with httpx.AsyncClient(transport=self.transport, timeout=httpx.Timeout(
                         remaining, connect=min(remaining, CONNECT_SECONDS)), follow_redirects=False) as client:
                     async with client.stream("POST", url, headers=headers, content=body) as response:
