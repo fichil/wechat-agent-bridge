@@ -232,14 +232,60 @@ class AiExecutionStoreMixin:
         row = dict(payload=pack(message), account_id=aid, conversation_id=cid)
         return {**message, "ai_state": self._ai_item(row, self._ai_vision(aid, cid))[3]}
 
+    def _init_group_counts(self):
+        # This connection owns all archive writes. TEMP invalidations roll back with
+        # them, and a restart rebuilds counts from authoritative message state.
+        self.db.execute('CREATE TEMP TABLE group_counts('
+                        'message_id TEXT PRIMARY KEY, bucket INTEGER NOT NULL) WITHOUT ROWID')
+        for table in ('messages', 'ai_message_state'):
+            update = 'UPDATE OF message_id,payload' if table == 'messages' else 'UPDATE OF message_id,fingerprint,status'
+            for event, ids in [('INSERT', 'NEW.message_id'), ('DELETE', 'OLD.message_id'),
+                               (update, 'OLD.message_id,NEW.message_id')]:
+                self.db.execute(
+                    f'CREATE TEMP TRIGGER counts_{table}_{event.split()[0]} AFTER {event} ON main.{table} '
+                    f'BEGIN DELETE FROM group_counts WHERE message_id IN ({ids}); END')
+        self.db.create_function('group_bucket', 3, self._group_bucket)
+
+    def _group_bucket(self, payload, fingerprint, status):
+        # Group images use placeholders, independent of vision and media cache.
+        state = dict(fingerprint=fingerprint, status=status)
+        public = self._ai_item(dict(payload=payload), False, state=state, group=True)[3]
+        if public['status'] == 'memorized':
+            return 0
+        return 1 if public['status'] in ('pending', 'failed', 'processing') else 2
+
+    def _group_counts(self, aid, cid):
+        # Filter by the covering index before fetching any message bodies. Avoid
+        # committing a caller's transaction when scheduling an automatic reply.
+        params = (aid, cid)
+        self.db.execute('SAVEPOINT refresh_group_counts')
+        try:
+            self.db.execute(
+                'INSERT INTO group_counts SELECT m.message_id,group_bucket(m.payload,s.fingerprint,s.status) '
+                'FROM messages m INDEXED BY message_changes '
+                'LEFT JOIN ai_message_state s ON s.message_id=m.message_id '
+                'WHERE m.account_id=? AND m.conversation_id=? AND NOT EXISTS '
+                '(SELECT 1 FROM group_counts g WHERE g.message_id=m.message_id)', params)
+            pending, waiting = self.db.execute(
+                'SELECT count(*) FILTER (WHERE g.bucket=1),count(*) FILTER (WHERE g.bucket=2) '
+                'FROM messages m INDEXED BY message_changes JOIN group_counts g USING(message_id) '
+                'WHERE m.account_id=? AND m.conversation_id=?', params).fetchone()
+        except BaseException:
+            self.db.execute('ROLLBACK TO refresh_group_counts')
+            raise
+        finally:
+            self.db.execute('RELEASE refresh_group_counts')
+        return dict(pending_count=pending, waiting_count=waiting)
+
     def _ai_counts(self, aid, cid):
+        if self._is_group(aid, cid):
+            return self._group_counts(aid, cid)
         vision = self._ai_vision(aid, cid)
-        group = self._is_group(aid, cid)
         counts = dict(pending_count=0, waiting_count=0)
         fields = ('fingerprint', 'media_digest', 'status', 'run_id', 'attempted_at', 'memorized_at')
         projection = ','.join('s.'+name+' AS state_'+name for name in fields)
-        media_projection = 'NULL AS cached_digest,NULL AS cached_mime' if group else 'c.digest AS cached_digest,c.mime_type AS cached_mime'
-        media_join = '' if group else (" LEFT JOIN media_cache c INDEXED BY media_cache_metadata"
+        media_projection = 'c.digest AS cached_digest,c.mime_type AS cached_mime'
+        media_join = (" LEFT JOIN media_cache c INDEXED BY media_cache_metadata"
             " ON c.cache_key='image:'||m.message_id AND c.account_id=m.account_id AND json_extract(m.payload,'$.type') IN ('image','sticker')")
         rows = self.db.execute('SELECT m.payload,m.account_id,m.conversation_id,'+projection+','+media_projection+
             ' FROM messages m LEFT JOIN ai_message_state s ON s.message_id=m.message_id'+media_join+
@@ -247,7 +293,7 @@ class AiExecutionStoreMixin:
         for row in rows:
             state = {name: row['state_'+name] for name in fields}
             media = dict(digest=row['cached_digest'], mime_type=row['cached_mime']) if row['cached_digest'] is not None else None
-            status = self._ai_item(row, vision, state=state, media=media, group=group)[3]["status"]
+            status = self._ai_item(row, vision, state=state, media=media, group=False)[3]["status"]
             counts["pending_count" if status in ("pending", "failed", "processing") else "waiting_count"] += int(status != "memorized")
         return counts
 

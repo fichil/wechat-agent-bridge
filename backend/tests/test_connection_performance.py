@@ -71,12 +71,60 @@ class MetadataPerformanceTests(unittest.TestCase):
                         try: actual = self.store._ai_counts(self.aid, self.cid)
                         finally: db.set_trace_callback(None)
                         self.assertEqual(actual, expected)
-                        self.assertEqual(len(statements), 2, statements)
+                        self.assertEqual(len(statements), 5 if group else 2, statements)
                         if group:
                             self.assertFalse(any('media_cache' in sql for sql in statements))
                         else:
                             self.assertTrue(any('INDEXED BY media_cache_metadata' in sql for sql in statements))
         self.store.call(check)
+
+    def test_group_counts_refresh_only_changed_rows_and_follow_rollback(self):
+        self.store.save_history(self.aid, self.cid, dict(
+            items=[message(i) for i in range(1, 101)], has_more=False, issues=[], status='complete'), {})
+
+        def check():
+            db = self.store.db
+            with db:
+                db.execute("UPDATE conversations SET source_id='test@chatroom' WHERE conversation_id=?", (self.cid,))
+            row = db.execute('SELECT * FROM messages ORDER BY rowid LIMIT 1').fetchone()
+            mid = row['message_id']
+            fingerprint = self.store._ai_item(row, False)[1]
+
+            def counts(pending, waiting, calls):
+                with patch.object(self.store, '_ai_item', wraps=self.store._ai_item) as classify:
+                    self.assertEqual(self.store._ai_counts(self.aid, self.cid),
+                                     dict(pending_count=pending, waiting_count=waiting))
+                    self.assertEqual(classify.call_count, calls)
+
+            counts(100, 0, 100)
+            counts(100, 0, 0)
+            self.assertFalse(db.in_transaction)
+            db.execute("INSERT INTO ai_message_state VALUES(?,?,NULL,'memorized',NULL,NULL,NULL)", (mid, fingerprint))
+            counts(99, 0, 1)
+            self.assertTrue(db.in_transaction)
+            db.rollback()
+            counts(100, 0, 0)
+            with db:
+                db.execute("INSERT INTO ai_message_state VALUES(?,?,NULL,'memorized',NULL,NULL,NULL)", (mid, fingerprint))
+            counts(99, 0, 1)
+            with db:
+                db.execute("UPDATE ai_message_state SET status='failed' WHERE message_id=?", (mid,))
+            counts(100, 0, 1)
+            with db:
+                db.execute("UPDATE messages SET payload=json_set(payload,'$.type','voice') WHERE message_id=?", (mid,))
+            counts(99, 1, 1)
+            with db:
+                db.execute("DELETE FROM messages WHERE message_id=?", (mid,))
+            counts(99, 0, 0)
+        self.store.call(check)
+
+    def test_quote_lookup_uses_server_id_index_after_reopen(self):
+        self.store.close()
+        self.store = Store(self.path)
+        plan = self.store.call(lambda: [r[3] for r in self.store.db.execute(
+            'EXPLAIN QUERY PLAN SELECT * FROM messages WHERE account_id=? AND conversation_id=? AND server_id=?',
+            (self.aid, self.cid, 'synthetic'))])
+        self.assertTrue(any('message_quoted_server' in x and 'server_id=?' in x for x in plan), plan)
 
     def test_group_placeholder_does_not_read_media_but_explicit_media_still_loads(self):
         item = {**message(), 'type': 'image', 'content': dict(description='合成图片')}
