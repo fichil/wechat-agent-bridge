@@ -277,6 +277,10 @@ class Store(VoiceServiceStoreMixin, VoiceStoreMixin, MediaStoreMixin, AccountLif
                         'message_id TEXT PRIMARY KEY REFERENCES reply_triggers(message_id) ON DELETE CASCADE,'
                         'observed_at REAL NOT NULL)')
         self._log_indexes()
+        # Keep the previous change_seq/message_id tie order for duplicate server IDs.
+        self.db.execute('CREATE INDEX IF NOT EXISTS message_quoted_server ON messages('
+                        'server_id,account_id,conversation_id,change_seq,message_id)')
+        self._init_group_counts()
         # Additive indexes keep schema 12 and old releases compatible. Explicitly
         # select these covering indexes: SQLite otherwise prefers the unique key.
         self.db.execute('CREATE INDEX IF NOT EXISTS media_cache_metadata ON media_cache(cache_key,account_id,digest,mime_type)')
