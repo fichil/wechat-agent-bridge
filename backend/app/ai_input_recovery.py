@@ -54,6 +54,7 @@ def inspect(db, aid, cid, expected):
     saved = db.execute('SELECT value FROM metadata WHERE key=?', (marker,)).fetchone()
     if saved:
         receipt = json.loads(saved[0])
+        receipt.pop('waiting_count', None)
         if (receipt['account_id'], receipt['conversation_id']) != (aid, cid):
             raise ValueError('恢复记录与指定账号或会话不一致。')
         return reader, dict(receipt, status='already_applied'), []
@@ -73,15 +74,13 @@ def inspect(db, aid, cid, expected):
         raise ValueError('会话存在待发送、失败或结果不确定的发送记录；请先核对。')
     reader._validate_ai(prefs)
     vision = reader._ai_vision(aid, cid)
-    selected, waiting = [], 0
+    selected = []
     for row in db.execute('SELECT * FROM messages WHERE account_id=? AND conversation_id=? ORDER BY sort_key,message_id', (aid, cid)):
         value, fingerprint, digest, state = reader._ai_item(row, vision)
-        if state['status'] in ('pending', 'failed'):
+        if state and state['status'] in ('pending', 'failed'):
             selected.append((value, fingerprint, digest))
-        elif state['status'] != 'memorized':
-            waiting += 1
     receipt = dict(status='preview', account_id=aid, conversation_id=cid, expected_run_id=expected,
-                   pending_count=len(selected), waiting_count=waiting, epoch=session['epoch'],
+                   pending_count=len(selected), epoch=session['epoch'],
                    memory_revision=prefs['memory_revision'],
                    memory_sha256=hashlib.sha256(prefs['memory'].encode('utf-8')).hexdigest())
     return reader, receipt, selected

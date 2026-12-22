@@ -77,7 +77,7 @@ async function mockConversations(page: Page) {
       });
     if (path.endsWith("/ai-runs/list"))
       return route.fulfill({
-        json: { items: [], pending_count: 0, waiting_count: 0, paused: false },
+        json: { items: [], pending_count: 0, paused: false },
       });
     if (path.endsWith("/ai-settings/query"))
       return route.fulfill({
@@ -250,7 +250,6 @@ async function mockConversations(page: Page) {
               conversation_id: `${id}-${index}`,
               ai_enabled: false,
               ai_pending_count: 0,
-              ai_waiting_count: 0,
               ai_paused: false,
               memory_revision: 0,
               preferences_revision: 0,

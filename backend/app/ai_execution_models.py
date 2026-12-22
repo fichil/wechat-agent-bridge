@@ -166,12 +166,10 @@ class AiRun(BaseModel):
 class RunList(BaseModel):
     items: list[AiRun]
     pending_count: int
-    waiting_count: int
     paused: bool
 
 class AiMessageState(BaseModel):
-    status: Literal["pending", "waiting_transcript", "waiting_image", "unsupported", "processing", "memorized", "failed"]
+    status: Literal["pending", "processing", "memorized", "failed"]
     run_id: str | None = None
     attempted_at: str | None = None
     memorized_at: str | None = None
-    reason: str | None = None

@@ -554,8 +554,7 @@ class Store(VoiceServiceStoreMixin, VoiceStoreMixin, MediaStoreMixin, AccountLif
                 item["ai_enabled"] = bool(preference["ai_enabled"]) if preference else False
                 item["preferences_revision"] = preference["revision"] if preference else 0
                 item["ai_configuration_ready"] = self._effective(preference)["ready"] if item["ai_enabled"] else None
-                counts = self._ai_counts(aid, cid)
-                item.update(ai_pending_count=counts["pending_count"], ai_waiting_count=counts["waiting_count"],
+                item.update(ai_pending_count=self._ai_pending_count(aid, cid),
                             ai_paused=bool(self._ai_session(aid,cid)["paused"]), memory_revision=self._preferences(aid,cid)["memory_revision"])
                 latest_run = self.db.execute("SELECT status FROM ai_runs WHERE account_id=? AND conversation_id=? ORDER BY rowid DESC LIMIT 1", (aid,cid)).fetchone()
                 item["ai_run_status"] = latest_run[0] if latest_run else None

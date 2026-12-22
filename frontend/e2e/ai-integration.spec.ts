@@ -705,15 +705,23 @@ test("global instructions, history-only memory and live reply delivery", async (
   const pref = await post(page, "conversation-preferences/query", ids[0]!);
   expect(pref.memory).toContain("记住周五开会");
   expect(pref.memory_revision).toBe(1);
+  const pendingRefresh = page.waitForResponse("**/ai-runs/messages/query");
   await fixturePost(page, service + "/test/message", {
     data: { index: 2, type: "voice", content: { transcript: null } },
   });
+  expect((await (await pendingRefresh).json()).items).toEqual([]);
+  const summary = page.locator(".ai-runs > summary");
+  await expect(summary).toHaveText("AI 工作台 · 0 条待处理");
+  await expect(page.locator(".log-pending > summary")).toHaveText("待处理消息");
+  await expect(page.locator(".log-pending-item")).toHaveCount(0);
   await expect(
-    page.locator(".log-pending-item").filter({ hasText: "等待转写" }),
-  ).toHaveCount(1);
+    page.getByRole("button", { name: "处理未处理消息", exact: true }),
+  ).toBeDisabled();
   await fixturePost(page, service + "/test/message", {
     data: { index: 2, type: "voice", content: { transcript: "改为周六" } },
   });
+  await expect(summary).toHaveText("AI 工作台 · 1 条待处理");
+  await expect(page.locator(".log-pending-item")).toHaveText(/改为周六/);
   await page
     .getByRole("button", { name: "处理未处理消息", exact: true })
     .click();

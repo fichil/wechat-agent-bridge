@@ -190,10 +190,7 @@ onBeforeUnmount(() => {
 </script>
 <template>
   <details class="ai-runs" :open="conversation.ai_enabled || undefined">
-    <summary>
-      AI 工作台 · {{ data?.pending_count ?? 0 }} 条待处理 ·
-      {{ data?.waiting_count ?? 0 }} 条等待／暂不支持
-    </summary>
+    <summary>AI 工作台 · {{ data?.pending_count ?? 0 }} 条待处理</summary>
     <div class="editor-actions">
       <ElButton
         :disabled="

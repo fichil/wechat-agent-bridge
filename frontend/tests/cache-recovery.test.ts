@@ -131,7 +131,6 @@ describe("cache-only connection recovery", () => {
       conversation_id: "chat",
       ai_enabled: false,
       ai_pending_count: 0,
-      ai_waiting_count: 0,
       ai_paused: false,
       memory_revision: 0,
       preferences_revision: 0,

@@ -35,7 +35,7 @@ class AiRoutingStoreMixin:
                 and (not vision or p['verification'].get('vision') == 'supported')]
 
     def _route_requires_vision(self, aid, cid):
-        return any(self._ai_item(row, True)[3]['status'] in ('pending', 'failed')
+        return any((state := self._ai_item(row, True)[3]) and state['status'] in ('pending', 'failed')
                    for row in self.db.execute(
                        "SELECT m.* FROM messages m JOIN media_cache c ON c.cache_key='image:'||m.message_id "
                        "AND c.account_id=m.account_id WHERE m.account_id=? AND m.conversation_id=? "
