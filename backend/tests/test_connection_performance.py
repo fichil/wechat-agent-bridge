@@ -62,13 +62,14 @@ class MetadataPerformanceTests(unittest.TestCase):
                                 db.execute('INSERT OR REPLACE INTO ai_message_state VALUES(?,?,?,?,?,?,?)',
                                            (row['message_id'], state[1] if i % 3 else 'obsolete', state[2],
                                             ('memorized', 'processing', 'failed')[i % 3], 'synthetic-run', 'attempted', 'memorized'))
-                        expected = dict(pending_count=0, waiting_count=0)
+                        expected = 0
                         for row in rows:
-                            status = self.store._ai_item(row, vision)[3]['status']
-                            expected['pending_count' if status in ('pending', 'failed', 'processing') else 'waiting_count'] += int(status != 'memorized')
+                            state = self.store._ai_item(row, vision)[3]
+                            if state and state['status'] in ('pending', 'failed', 'processing'):
+                                expected += 1
                         statements = []
                         db.set_trace_callback(statements.append)
-                        try: actual = self.store._ai_counts(self.aid, self.cid)
+                        try: actual = self.store._ai_pending_count(self.aid, self.cid)
                         finally: db.set_trace_callback(None)
                         self.assertEqual(actual, expected)
                         self.assertEqual(len(statements), 5 if group else 2, statements)
@@ -90,32 +91,35 @@ class MetadataPerformanceTests(unittest.TestCase):
             mid = row['message_id']
             fingerprint = self.store._ai_item(row, False)[1]
 
-            def counts(pending, waiting, calls):
+            def counts(pending, calls):
                 with patch.object(self.store, '_ai_item', wraps=self.store._ai_item) as classify:
-                    self.assertEqual(self.store._ai_counts(self.aid, self.cid),
-                                     dict(pending_count=pending, waiting_count=waiting))
+                    self.assertEqual(self.store._ai_pending_count(self.aid, self.cid), pending)
                     self.assertEqual(classify.call_count, calls)
 
-            counts(100, 0, 100)
-            counts(100, 0, 0)
+            counts(100, 100)
+            counts(100, 0)
             self.assertFalse(db.in_transaction)
             db.execute("INSERT INTO ai_message_state VALUES(?,?,NULL,'memorized',NULL,NULL,NULL)", (mid, fingerprint))
-            counts(99, 0, 1)
+            counts(99, 1)
             self.assertTrue(db.in_transaction)
             db.rollback()
-            counts(100, 0, 0)
+            counts(100, 0)
             with db:
                 db.execute("INSERT INTO ai_message_state VALUES(?,?,NULL,'memorized',NULL,NULL,NULL)", (mid, fingerprint))
-            counts(99, 0, 1)
+            counts(99, 1)
             with db:
                 db.execute("UPDATE ai_message_state SET status='failed' WHERE message_id=?", (mid,))
-            counts(100, 0, 1)
+            counts(100, 1)
             with db:
                 db.execute("UPDATE messages SET payload=json_set(payload,'$.type','voice') WHERE message_id=?", (mid,))
-            counts(99, 1, 1)
+            counts(99, 1)
+            counts(99, 0)
+            with db:
+                db.execute("UPDATE messages SET payload=json_set(payload,'$.content.transcript','ready') WHERE message_id=?", (mid,))
+            counts(100, 1)
             with db:
                 db.execute("DELETE FROM messages WHERE message_id=?", (mid,))
-            counts(99, 0, 0)
+            counts(99, 0)
         self.store.call(check)
 
     def test_quote_lookup_uses_server_id_index_after_reopen(self):

@@ -126,7 +126,7 @@ class LogTests(RoleTestCase):
         self.log(records[0]["log_id"]);self.query(category="source")
         self.assertEqual(len(self.query(category="source",scope="account")["items"]),5)
 
-    def test_pagination_scope_clear_and_waiting_messages(self):
+    def test_pagination_scope_clear_preserves_skipped_messages(self):
         self.configured();self.ingest(1,type="attachment",content={"filename":"test.txt"});self.ingest(2,type="voice",content={})
         for aid in self.ids:
             for n in range(4):self.store.log_write(dict(category="source",operation="read",account_id=aid),dict(number=n))
@@ -136,13 +136,53 @@ class LogTests(RoleTestCase):
         mismatch=self.post("logs/query",account_id=self.ids[1],category="source",scope="account",cursor=first["next_cursor"])
         self.assertNotEqual(mismatch.status_code,200)
         pending=self.post("ai-runs/messages/query",account_id=self.ids[0],conversation_id=self.cids[0]).json()
-        self.assertEqual({m["ai_state"]["status"] for m in pending["items"]},{"unsupported","waiting_transcript"})
+        self.assertEqual(pending, {"items": [], "next_cursor": None})
         self.assertEqual(self.post("ai-runs/messages/query",account_id=self.ids[1],conversation_id=self.cids[0]).status_code,404)
         active=self.store.log_write(dict(account_id=self.ids[0],category="source",operation="running",status="running"),{})
         self.post("logs/clear",account_id=self.ids[0],scope="account")
         self.assertEqual(self.log(active).status_code,200)
         self.assertTrue(self.store.logs(LogQuery(account_id=self.ids[1],category="source",scope="account"))["items"])
-        self.assertEqual(self.store.messages(self.ids[0],self.cids[0])["items"].__len__(),2)
+        archive = self.store.messages(self.ids[0], self.cids[0])["items"]
+        self.assertEqual([item["type"] for item in archive], ["attachment", "voice"])
+        self.assertTrue(all(item["ai_state"] is None for item in archive))
+
+    def test_workbench_counts_and_pages_skip_unavailable_messages_until_ready(self):
+        self.configured()
+        aid, cid = self.ids[0], self.cids[0]
+        scope = dict(account_id=aid, conversation_id=cid)
+        self.ingest(1, type="voice", content={"transcript": None})
+        self.ingest(2, content={"text": "第一条"})
+        self.ingest(3, type="image", content={})
+        self.ingest(4, type="attachment", content={"filename": "test.txt"})
+        self.ingest(5, content={"text": "第二条"})
+        self.ingest(6, type="sticker", content={})
+
+        runs = self.post("ai-runs/list", **scope).json()
+        session = self.post("ai-runs/sessions/query", account_id=aid).json()["items"][0]
+        conversation = self.post("conversations/query", account_id=aid).json()["items"][0]
+        for summary in (runs, session):
+            self.assertEqual(summary["pending_count"], 2)
+            self.assertNotIn("waiting_count", summary)
+        self.assertEqual(conversation["ai_pending_count"], 2)
+        self.assertNotIn("ai_waiting_count", conversation)
+
+        path = "ai-runs/messages/query"
+        first = self.post(path, **scope, page_size=1).json()
+        self.assertEqual([m["content"]["text"] for m in first["items"]], ["第一条"])
+        self.assertIsNotNone(first["next_cursor"])
+        second = self.post(path, **scope, page_size=1, cursor=first["next_cursor"]).json()
+        self.assertEqual([m["content"]["text"] for m in second["items"]], ["第二条"])
+        self.assertIsNone(second["next_cursor"])
+        self.assertEqual(self.post(path, **scope, status="failed").json()["items"], [])
+        self.assertEqual(self.post(path, **scope, status="waiting_transcript").status_code, 422)
+
+        self.ingest(1, type="voice", content={"transcript": "已转写"})
+        items = self.post(path, **scope, status="pending").json()["items"]
+        self.assertEqual([item["type"] for item in items], ["voice", "text", "text"])
+        self.assertEqual(self.store.ai_runs(aid, cid)["pending_count"], len(items))
+        self.assertEqual(self.wait_run(self.start())["message_count"], 3)
+        self.assertEqual(self.post(path, **scope).json()["items"], [])
+        self.assertEqual(len(self.store.messages(aid, cid)["items"]), 6)
 
     def test_time_filters_source_hooks_and_usage(self):
         result=self.app.state.bridge.discovery.scan()

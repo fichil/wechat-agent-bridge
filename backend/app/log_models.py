@@ -131,7 +131,6 @@ class SessionSummary(BaseModel):
     name: str
     ai_enabled: bool
     pending_count: int
-    waiting_count: int
     paused: bool
     memory_revision: int
 
@@ -139,7 +138,7 @@ class SessionPage(BaseModel):
     items: list[SessionSummary]
 
 class RunMessagesQuery(PreferencesQuery):
-    status: Literal["pending", "waiting_transcript", "waiting_image", "unsupported", "processing", "failed"] | None = None
+    status: Literal["pending", "processing", "failed"] | None = None
     cursor: str | None = None
     page_size: int = Field(default=30, ge=1, le=100)
 

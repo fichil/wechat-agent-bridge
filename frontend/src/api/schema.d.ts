@@ -1342,15 +1342,13 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "pending" | "waiting_transcript" | "waiting_image" | "unsupported" | "processing" | "memorized" | "failed";
+            status: "pending" | "processing" | "memorized" | "failed";
             /** Run Id */
             run_id?: string | null;
             /** Attempted At */
             attempted_at?: string | null;
             /** Memorized At */
             memorized_at?: string | null;
-            /** Reason */
-            reason?: string | null;
         };
         /** AiRun */
         AiRun: {
@@ -1895,11 +1893,6 @@ export interface components {
              * @default 0
              */
             ai_pending_count: number;
-            /**
-             * Ai Waiting Count
-             * @default 0
-             */
-            ai_waiting_count: number;
             /**
              * Ai Paused
              * @default false
@@ -3358,8 +3351,6 @@ export interface components {
             items: components["schemas"]["AiRun"][];
             /** Pending Count */
             pending_count: number;
-            /** Waiting Count */
-            waiting_count: number;
             /** Paused */
             paused: boolean;
         };
@@ -3377,7 +3368,7 @@ export interface components {
             /** Conversation Id */
             conversation_id: string;
             /** Status */
-            status?: ("pending" | "waiting_transcript" | "waiting_image" | "unsupported" | "processing" | "failed") | null;
+            status?: ("pending" | "processing" | "failed") | null;
             /** Cursor */
             cursor?: string | null;
             /**
@@ -3510,8 +3501,6 @@ export interface components {
             ai_enabled: boolean;
             /** Pending Count */
             pending_count: number;
-            /** Waiting Count */
-            waiting_count: number;
             /** Paused */
             paused: boolean;
             /** Memory Revision */

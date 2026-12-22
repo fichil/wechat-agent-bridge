@@ -332,7 +332,7 @@ class LogStoreMixin:
             items=[]
             for row in self.db.execute("SELECT conversation_id,payload FROM conversations WHERE account_id=? AND COALESCE(json_extract(payload,'$.is_container'),0)=0 ORDER BY sort_timestamp DESC",(aid,)):
                 cid=row[0]; p=self._preferences(aid,cid)
-                items.append(dict(account_id=aid,conversation_id=cid,name=json.loads(row[1])["name"],ai_enabled=p["ai_enabled"],memory_revision=p["memory_revision"],paused=bool(self._ai_session(aid,cid)["paused"]),**self._ai_counts(aid,cid)))
+                items.append(dict(account_id=aid,conversation_id=cid,name=json.loads(row[1])["name"],ai_enabled=p["ai_enabled"],memory_revision=p["memory_revision"],paused=bool(self._ai_session(aid,cid)["paused"]),pending_count=self._ai_pending_count(aid,cid)))
             return dict(items=items)
         return self.call(read)
 
@@ -342,11 +342,10 @@ class LogStoreMixin:
             self._conversation(aid,cid)
             anchor=self._decode(query.cursor,aid,cid,"ai_messages")
             if anchor and anchor.get("status") != query.status: raise ConversationError("cursor_expired","筛选已改变，请重新加载。",409)
-            items=[]; vision=self._ai_vision(aid,cid)
-            for row in self.db.execute("SELECT * FROM messages WHERE account_id=? AND conversation_id=? AND (sort_key,message_id)>(?,?) ORDER BY sort_key,message_id",(aid,cid,*(anchor.get("after") or ["",""]))):
-                state=self._ai_item(row,vision)[3]
-                if state["status"]=="memorized" or (query.status and state["status"]!=query.status): continue
-                items.append({**json.loads(row["payload"]),"ai_state":state})
+            items=[]
+            for payload, state in self._ai_pending_rows(aid, cid, after=anchor.get("after") or ("", "")):
+                if query.status and state["status"]!=query.status: continue
+                items.append({**json.loads(payload),"ai_state":state})
                 if len(items)>query.page_size: break
             cursor=None
             if len(items)>query.page_size:

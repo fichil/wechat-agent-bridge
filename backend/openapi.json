@@ -9641,9 +9641,6 @@
             "type": "string",
             "enum": [
               "pending",
-              "waiting_transcript",
-              "waiting_image",
-              "unsupported",
               "processing",
               "memorized",
               "failed"
@@ -9682,17 +9679,6 @@
               }
             ],
             "title": "Memorized At"
-          },
-          "reason": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reason"
           }
         },
         "type": "object",
@@ -11073,11 +11059,6 @@
           "ai_pending_count": {
             "type": "integer",
             "title": "Ai Pending Count",
-            "default": 0
-          },
-          "ai_waiting_count": {
-            "type": "integer",
-            "title": "Ai Waiting Count",
             "default": 0
           },
           "ai_paused": {
@@ -15487,10 +15468,6 @@
             "type": "integer",
             "title": "Pending Count"
           },
-          "waiting_count": {
-            "type": "integer",
-            "title": "Waiting Count"
-          },
           "paused": {
             "type": "boolean",
             "title": "Paused"
@@ -15500,7 +15477,6 @@
         "required": [
           "items",
           "pending_count",
-          "waiting_count",
           "paused"
         ],
         "title": "RunList"
@@ -15552,9 +15528,6 @@
                 "type": "string",
                 "enum": [
                   "pending",
-                  "waiting_transcript",
-                  "waiting_image",
-                  "unsupported",
                   "processing",
                   "failed"
                 ]
@@ -15957,10 +15930,6 @@
             "type": "integer",
             "title": "Pending Count"
           },
-          "waiting_count": {
-            "type": "integer",
-            "title": "Waiting Count"
-          },
           "paused": {
             "type": "boolean",
             "title": "Paused"
@@ -15977,7 +15946,6 @@
           "name",
           "ai_enabled",
           "pending_count",
-          "waiting_count",
           "paused",
           "memory_revision"
         ],

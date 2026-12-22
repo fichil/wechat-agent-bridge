@@ -129,7 +129,7 @@ class ManualMemoryTests(RoleTestCase):
         self.assertEqual(self.store.ai_candidates(), [])
         self.assertIsNone(self.store.call(lambda:self.store._group_round(self.ids[0],self.cids[0])))
 
-    def test_waiting_messages_stay_waiting_and_repeated_request_keeps_snapshot(self):
+    def test_unavailable_messages_are_skipped_and_repeated_request_keeps_snapshot(self):
         self.group()
         self.history(110)
         self.ingest(111,type='voice',content={'transcript':None})
@@ -143,7 +143,7 @@ class ManualMemoryTests(RoleTestCase):
         self.perform(run)
         self.assertEqual(self.start()['message_count'],10)
         counts=self.store.ai_runs(self.ids[0],self.cids[0])
-        self.assertEqual(counts['waiting_count'],2)
+        self.assertNotIn('waiting_count', counts)
         self.assertEqual(counts['pending_count'],1)
         self.assertEqual(self.store.ai_candidates(),[])
 

@@ -179,6 +179,7 @@ class AiExecutionStoreMixin:
         return bool(self._routing_profiles(self._preferences(aid, cid), vision=True))
 
     def _ai_item(self, row, vision, include_media=False, *, state=_UNLOADED, media=_UNLOADED, group=None):
+        """Return the input and its coverage. Unavailable inputs have no AI state."""
         message = json.loads(row["payload"])
         mid = message["message_id"]
         if state is _UNLOADED:
@@ -189,9 +190,9 @@ class AiExecutionStoreMixin:
         value = {k: message.get(k) for k in ("message_id", "sent_at", "sender", "is_self", "type")}
         value["time_status"] = "known" if value["sent_at"] else "unknown"
         value["content"] = {"text": content.get("transcript") if kind == "voice" else content.get("text")}
-        status, reason, digest = "pending", None, None
+        status, digest = "pending", None
         if kind == "voice" and not content.get("transcript"):
-            status, reason = "waiting_transcript", "等待微信语音转写"
+            status = None
         elif kind in ("image", "sticker"):
             if group is None:
                 group = self._is_group(row['account_id'], row['conversation_id'])
@@ -205,24 +206,22 @@ class AiExecutionStoreMixin:
                 digest = None
                 value['content'] = {k: content[k] for k in ('description', 'filename', 'text') if content.get(k)}
                 value['content']['visual_content'] = 'not_inspected'
-                status, reason = 'pending', None
             else:
                 digest = media["digest"] if media else state.get("media_digest")
                 value["content"] = {"media_digest": digest}
-                if not vision:
-                    status, reason = "waiting_image", "所选 API 图片能力未通过测试"
-                elif media is None:
-                    status, reason = "waiting_image", "等待图片读取"
+                if not vision or media is None:
+                    status = None
         elif kind not in ("text", "system", "voice"):
-            status, reason = "unsupported", "暂不支持此类消息"
+            status = None
         if content.get('quoted_server_id'):
             value['content']['quoted_server_id'] = content['quoted_server_id']
         fingerprint = hashlib.sha256(pack(value).encode()).hexdigest()
-        if state.get("fingerprint") == fingerprint and (state.get("status") in ("memorized", "processing") or (state.get("status") == "failed" and status == "pending")):
-            status = state["status"]
-            reason = None
         covered = state if state.get("fingerprint") == fingerprint else {}
-        public = dict(status=status, run_id=covered.get("run_id"), attempted_at=covered.get("attempted_at"), memorized_at=covered.get("memorized_at"), reason=reason)
+        if covered.get("status") in ("memorized", "processing") or (covered.get("status") == "failed" and status == "pending"):
+            status = covered["status"]
+        if status is None:
+            return value, fingerprint, digest, None
+        public = dict(status=status, run_id=covered.get("run_id"), attempted_at=covered.get("attempted_at"), memorized_at=covered.get("memorized_at"))
         if include_media and media is not _UNLOADED and media is not None:
             value["content"]["_image_bytes"] = bytes(media["data"])
             value["content"]["_image_mime"] = media["mime_type"]
@@ -250,11 +249,13 @@ class AiExecutionStoreMixin:
         # Group images use placeholders, independent of vision and media cache.
         state = dict(fingerprint=fingerprint, status=status)
         public = self._ai_item(dict(payload=payload), False, state=state, group=True)[3]
-        if public['status'] == 'memorized':
-            return 0
-        return 1 if public['status'] in ('pending', 'failed', 'processing') else 2
+        return int(self._ai_is_pending(public))
 
-    def _group_counts(self, aid, cid):
+    @staticmethod
+    def _ai_is_pending(state):
+        return state is not None and state['status'] in ('pending', 'failed', 'processing')
+
+    def _group_pending_count(self, aid, cid):
         # Filter by the covering index before fetching any message bodies. Avoid
         # committing a caller's transaction when scheduling an automatic reply.
         params = (aid, cid)
@@ -266,36 +267,42 @@ class AiExecutionStoreMixin:
                 'LEFT JOIN ai_message_state s ON s.message_id=m.message_id '
                 'WHERE m.account_id=? AND m.conversation_id=? AND NOT EXISTS '
                 '(SELECT 1 FROM group_counts g WHERE g.message_id=m.message_id)', params)
-            pending, waiting = self.db.execute(
-                'SELECT count(*) FILTER (WHERE g.bucket=1),count(*) FILTER (WHERE g.bucket=2) '
-                'FROM messages m INDEXED BY message_changes JOIN group_counts g USING(message_id) '
-                'WHERE m.account_id=? AND m.conversation_id=?', params).fetchone()
+            return self.db.execute(
+                'SELECT count(*) FROM messages m INDEXED BY message_changes '
+                'JOIN group_counts g USING(message_id) '
+                'WHERE m.account_id=? AND m.conversation_id=? AND g.bucket=1', params).fetchone()[0]
         except BaseException:
             self.db.execute('ROLLBACK TO refresh_group_counts')
             raise
         finally:
             self.db.execute('RELEASE refresh_group_counts')
-        return dict(pending_count=pending, waiting_count=waiting)
 
-    def _ai_counts(self, aid, cid):
-        if self._is_group(aid, cid):
-            return self._group_counts(aid, cid)
+    def _ai_pending_rows(self, aid, cid, *, after=None, group=None):
+        """Use the same eligible messages for the workbench total and its paged list."""
         vision = self._ai_vision(aid, cid)
-        counts = dict(pending_count=0, waiting_count=0)
+        if group is None:
+            group = self._is_group(aid, cid)
         fields = ('fingerprint', 'media_digest', 'status', 'run_id', 'attempted_at', 'memorized_at')
         projection = ','.join('s.'+name+' AS state_'+name for name in fields)
-        media_projection = 'c.digest AS cached_digest,c.mime_type AS cached_mime'
-        media_join = (" LEFT JOIN media_cache c INDEXED BY media_cache_metadata"
+        media_projection = 'NULL AS cached_digest,NULL AS cached_mime' if group else 'c.digest AS cached_digest,c.mime_type AS cached_mime'
+        media_join = '' if group else (" LEFT JOIN media_cache c INDEXED BY media_cache_metadata"
             " ON c.cache_key='image:'||m.message_id AND c.account_id=m.account_id AND json_extract(m.payload,'$.type') IN ('image','sticker')")
-        rows = self.db.execute('SELECT m.payload,m.account_id,m.conversation_id,'+projection+','+media_projection+
+        sql = ('SELECT m.payload,m.account_id,m.conversation_id,'+projection+','+media_projection+
             ' FROM messages m LEFT JOIN ai_message_state s ON s.message_id=m.message_id'+media_join+
-            ' WHERE m.account_id=? AND m.conversation_id=?', (aid, cid))
-        for row in rows:
+            ' WHERE m.account_id=? AND m.conversation_id=?')
+        if after is not None:
+            sql += ' AND (m.sort_key,m.message_id)>(?,?) ORDER BY m.sort_key,m.message_id'
+        for row in self.db.execute(sql, (aid, cid, *(after or ()))):
             state = {name: row['state_'+name] for name in fields}
             media = dict(digest=row['cached_digest'], mime_type=row['cached_mime']) if row['cached_digest'] is not None else None
-            status = self._ai_item(row, vision, state=state, media=media, group=False)[3]["status"]
-            counts["pending_count" if status in ("pending", "failed", "processing") else "waiting_count"] += int(status != "memorized")
-        return counts
+            public = self._ai_item(row, vision, state=state, media=media, group=group)[3]
+            if self._ai_is_pending(public):
+                yield row["payload"], public
+
+    def _ai_pending_count(self, aid, cid):
+        if self._is_group(aid, cid):
+            return self._group_pending_count(aid, cid)
+        return sum(1 for _ in self._ai_pending_rows(aid, cid, group=False))
 
     def _ai_touch(self, aid, cid, mids=None):
         event = self._changed(aid, ["messages", "conversations", "conversation_preferences", "ai_runs"], [cid])
@@ -327,7 +334,7 @@ class AiExecutionStoreMixin:
         def query():
             self._conversation(aid, cid)
             rows = self.db.execute("SELECT payload FROM ai_runs WHERE account_id=? AND conversation_id=? ORDER BY rowid DESC LIMIT 50", (aid, cid)).fetchall()
-            return dict(items=[{**json.loads(row[0]), 'delivery': self._delivery_public(json.loads(row[0])['run_id'])} for row in rows], **self._ai_counts(aid, cid), paused=bool(self._ai_session(aid, cid)["paused"]))
+            return dict(items=[{**json.loads(row[0]), 'delivery': self._delivery_public(json.loads(row[0])['run_id'])} for row in rows], pending_count=self._ai_pending_count(aid, cid), paused=bool(self._ai_session(aid, cid)["paused"]))
         return self.call(query)
 
     def ai_candidates(self):
@@ -400,7 +407,7 @@ class AiExecutionStoreMixin:
                     resumed = self._resume_background(aid, cid)
                     if resumed:
                         return resumed
-                if trigger == "auto" and (not self._ai_auto_allowed(aid,cid) or (not self._group_round(aid,cid) and not self._ai_counts(aid,cid)["pending_count"])):
+                if trigger == "auto" and (not self._ai_auto_allowed(aid,cid) or (not self._group_round(aid,cid) and not self._ai_pending_count(aid, cid))):
                     self.db.execute("UPDATE ai_sessions SET auto_pending=0 WHERE account_id=? AND conversation_id=?", (aid,cid))
                     return dict(run_id=request_id, account_id=aid, conversation_id=cid, status="empty", trigger=trigger, started_at=stamp(), message_count=0, memory_revision=prefs["memory_revision"])
                 self.db.execute("INSERT OR IGNORE INTO ai_sessions(account_id,conversation_id) VALUES(?,?)", (aid, cid))
@@ -462,7 +469,7 @@ class AiExecutionStoreMixin:
                 group = self._group_round(aid,cid) if run.get('round_id') else None
                 for row in (() if group else self.db.execute("SELECT rowid AS ai_ordinal,* FROM messages WHERE account_id=? AND conversation_id=? ORDER BY sort_key,message_id", (aid, cid))):
                     value, fingerprint, digest, status = self._ai_item(row, profile["verification"].get("vision") == "supported", True)
-                    if status["status"] not in ("pending", "failed"):
+                    if not status or status["status"] not in ("pending", "failed"):
                         continue
                     is_image = value["type"] in ("image", "sticker")
                     if len(selected) >= 50 or (is_image and images >= 4):

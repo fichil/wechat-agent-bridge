@@ -50,9 +50,6 @@ let refreshPending = false;
 const stateNames: Record<string, string> = {
   pending: "待处理",
   processing: "处理中",
-  waiting_image: "等待图片",
-  waiting_transcript: "等待转写",
-  unsupported: "暂不支持",
   failed: "失败",
   completed: "完成",
   running: "执行中",
@@ -489,8 +486,8 @@ onBeforeUnmount(() => {
         :conversation="selected"
       />
       <details class="log-pending">
-        <summary>待处理／等待素材／暂不支持的消息</summary>
-        <p v-if="!pending.length" class="settings-note">没有未完成消息。</p>
+        <summary>待处理消息</summary>
+        <p v-if="!pending.length" class="settings-note">暂无待处理消息。</p>
         <article
           v-for="message in pending"
           :key="message.message_id"
@@ -509,9 +506,7 @@ onBeforeUnmount(() => {
               "无可用文字内容"
             }}
           </p>
-          <small
-            >{{ message.ai_state?.reason }} · {{ message.message_id }}</small
-          >
+          <small>{{ message.message_id }}</small>
         </article>
         <ElButton v-if="messageCursor" @click="loadMessages(true)"
           >加载更多消息</ElButton

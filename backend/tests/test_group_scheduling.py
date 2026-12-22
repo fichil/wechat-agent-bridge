@@ -126,7 +126,7 @@ class GroupSchedulingTests(RoleTestCase):
             run = self.wait_run(self.store.ai_runs(aid, cid)['items'][0])
             self.assertEqual((run['trigger_reason'], run['message_count']), ('group_threshold', 10))
             self.finish(run)
-        self.assertEqual(self.store.ai_runs(aid, cid)['waiting_count'], 2)
+        self.assertEqual(self.store.ai_runs(aid, cid)['pending_count'], 0)
         transcript = self.delta(1, type='voice', content={'transcript': '已转写'})
         self.delta(1, type='voice', content=transcript['content'], sent_at=transcript['sent_at'])
         self.assertEqual(len(self.ready()), 1)
@@ -137,7 +137,7 @@ class GroupSchedulingTests(RoleTestCase):
         self.settle()
         self.assertEqual(self.ready(), [])
         self.assertEqual(self.store.ai_candidates(), [])
-        self.assertEqual(self.store.ai_runs(aid, cid)['waiting_count'], 1)
+        self.assertEqual(self.store.ai_runs(aid, cid)['pending_count'], 0)
 
     def test_restart_releases_legacy_waiting_round_and_drains_existing_backlog(self):
         self.group(10)
@@ -181,7 +181,7 @@ class GroupSchedulingTests(RoleTestCase):
                     self.assertEqual(len(store.call(store._group_ready, aid, cid)), remaining)
                 self.assertEqual(len(set(batches)), 40)
                 self.assertEqual(store.ai_candidates(), [])
-                self.assertEqual(store.ai_runs(aid, cid)['waiting_count'], 2)
+                self.assertEqual(store.ai_runs(aid, cid)['pending_count'], 2)
                 self.store = store
                 for index in range(46, 54):
                     self.delta(index)

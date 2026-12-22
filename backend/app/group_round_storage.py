@@ -84,7 +84,7 @@ class GroupRoundStoreMixin:
             "SELECT m.* FROM reply_triggers t JOIN messages m USING(message_id) "
             "WHERE t.account_id=? AND t.conversation_id=? AND t.epoch=? AND t.consumed_run_id IS NULL "
             "ORDER BY m.sort_key,m.message_id", (aid, cid, self._ai_session(aid, cid)['epoch']))
-            if self._ai_item(row, vision)[3]['status'] not in ('waiting_image', 'waiting_transcript', 'unsupported')]
+            if self._ai_item(row, vision)[3] is not None]
 
     def _group_silence_round(self, aid, cid):
         group = self._group_round(aid, cid)
@@ -102,14 +102,14 @@ class GroupRoundStoreMixin:
         selected = []
         for row in rows:
             value, fingerprint, digest, state = self._ai_item(row, vision)
-            if state['status'] not in ('waiting_transcript', 'unsupported'):
+            if state is not None:
                 selected.append((value, fingerprint, digest, 0))
         selected, context_only = self._group_attach_media(aid, cid, selected, rows, vision)
         return selected, [m[0]['message_id'] for m in selected if m[0]['message_id'] in targets], context_only
 
     def _group_memory_ready(self, group):
         # Group media use placeholders regardless of the configured vision provider.
-        return any(self._ai_item(row, False, group=True)[3]['status'] not in ('waiting_image', 'waiting_transcript', 'unsupported')
+        return any(self._ai_item(row, False, group=True)[3] is not None
                    for row in self.db.execute('SELECT m.* FROM group_round_messages g JOIN messages m USING(message_id) '
                                               'WHERE g.round_id=? AND g.done=0', (group['round_id'],)))
 
@@ -145,7 +145,8 @@ class GroupRoundStoreMixin:
         vision = self._ai_vision(aid, cid)
         ready = []
         for row in self._group_live_rows(aid, cid):
-            if self._ai_item(row, vision)[3]["status"] in ("pending", "failed"):
+            state = self._ai_item(row, vision)[3]
+            if state and state["status"] in ("pending", "failed"):
                 ready.append(row["message_id"])
         return ready
 
@@ -188,7 +189,7 @@ class GroupRoundStoreMixin:
         selected = []
         for row in self.db.execute('SELECT * FROM messages WHERE account_id=? AND conversation_id=? ORDER BY sort_key,message_id', (aid, cid)):
             value, fingerprint, digest, state = self._ai_item(row, vision, group=True)
-            if state['status'] in ('pending', 'failed'):
+            if state and state['status'] in ('pending', 'failed'):
                 selected.append((value, fingerprint, digest))
         if not active and not selected:
             return None
@@ -220,7 +221,7 @@ class GroupRoundStoreMixin:
         selected = []
         for row in self._group_live_rows(aid, cid):
             value, fingerprint, digest, state = self._ai_item(row, vision)
-            if state["status"] in ("pending", "failed"):
+            if state and state["status"] in ("pending", "failed"):
                 selected.append((value, fingerprint, digest))
         if reason == 'group_threshold':
             selected = selected[:self._preferences(aid, cid)['group_proactive_message_threshold']]
@@ -247,9 +248,9 @@ class GroupRoundStoreMixin:
             # member. Reconcile by fingerprint, never by message identity alone.
             current = self.db.execute('SELECT * FROM messages WHERE message_id=?', (row['message_id'],)).fetchone()
             latest, fingerprint, digest, state = self._ai_item(current, vision)
-            if group.get('memory_only') and state['status'] in ('waiting_image', 'waiting_transcript', 'unsupported'):
+            if group.get('memory_only') and state is None:
                 continue
-            if fingerprint != row['fingerprint'] and state['status'] not in ('waiting_image', 'waiting_transcript', 'unsupported'):
+            if fingerprint != row['fingerprint'] and state is not None:
                 self.db.execute('UPDATE group_round_messages SET payload=?,fingerprint=?,media_digest=?,done=? WHERE round_id=? AND message_id=?',
                                 (packed(latest), fingerprint, digest, int(state['status'] == 'memorized'), group['round_id'], row['message_id']))
                 row = dict(row, payload=packed(latest), fingerprint=fingerprint, media_digest=digest)

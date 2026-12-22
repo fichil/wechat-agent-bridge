@@ -48,7 +48,7 @@ class InputRecoveryTests(RoleTestCase):
         preview = recover(self.copy, *self.target)
         self.assertEqual(preview['status'], 'preview')
         self.assertEqual(preview['pending_count'], 2)
-        self.assertEqual(preview['waiting_count'], 2)
+        self.assertNotIn('waiting_count', preview)
         self.assertEqual(self.dump_copy(), before)
         self.assertFalse((self.copy.parent / 'maintenance-backups').exists())
         with self.assertRaisesRegex(ValueError, '正常停止'):
@@ -119,4 +119,4 @@ class InputRecoveryTests(RoleTestCase):
             store.finish_ai_run(aid, cid, next_run['run_id'], result=dict(memory='新消息正常处理', reply='新消息的回复'))
             self.assertEqual(store.ai_run(aid, cid, next_run['run_id'])['delivery']['status'], 'queued')
             self.assertEqual(store.ai_run(aid, cid, failed['run_id'])['status'], 'failed')
-            self.assertEqual(store.ai_runs(aid, cid)['waiting_count'], 2)
+            self.assertNotIn('waiting_count', store.ai_runs(aid, cid))
