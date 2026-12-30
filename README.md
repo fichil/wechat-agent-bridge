@@ -4,6 +4,8 @@
 
 [下载 Windows x64 正式版](https://github.com/fichil/wechat-agent-bridge/releases/latest) · [安装与升级](docs/portable-windows.md) · [源码开发](docs/development.md)
 
+[Vidu S3 统一适配器](docs/vidu-adapter.md)通过自定义 Agent 接入文字与图片理解，可与独立语音服务及备用模型配合使用。适配器需要单独安装。
+
 ## 当前功能
 
 - **会话工作台**：管理多个微信账号，查看私聊、群聊和本地归档；微信离线后仍可查询已保存的历史。
