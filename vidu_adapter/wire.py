@@ -95,11 +95,16 @@ def exchange(ws, live_id, conn_id, rtc, join, deadline, report, vision, on_ready
             report['hangup_sent'] = False
 
 
-def confirm_ended(client, live_id, report):
+def confirm_ended(client, live_id, report, verify_by=None):
     for delay in (0, 1, 2, 3):
+        if verify_by is not None and time.monotonic() + delay >= verify_by:
+            break
         time.sleep(delay)
         try:
-            response = client.get('/live/v1/lives/' + live_id, timeout=4)
+            timeout = 4 if verify_by is None else min(4, (verify_by - time.monotonic()) / 2)
+            if timeout <= 0:
+                break
+            response = client.get('/live/v1/lives/' + live_id, timeout=timeout)
             if response.status_code != 200:
                 continue
             live = response.json()['live']
@@ -114,7 +119,7 @@ def confirm_ended(client, live_id, report):
             continue
 
 
-def session(client, key, body, join, report, deadline, dialog, connect):
+def session(client, key, body, join, report, deadline, dialog, connect, *, verify_by=None):
     start = time.monotonic()
     report.update(call_mode=body['call_mode'], voice_model=body['voice_model']['provider'])
     response = client.post('/live/s_avatar/realtime', json=body)
@@ -136,7 +141,7 @@ def session(client, key, body, join, report, deadline, dialog, connect):
             result = dialog(ws, live_id, conn_id, data['rtc'], join, deadline, report)
     finally:
         report['elapsed_seconds'] = round(time.monotonic() - start, 2)
-        confirm_ended(client, live_id, report)
+        confirm_ended(client, live_id, report, verify_by)
         if not report['ended']:
             report['unconfirmed_live_id'] = live_id
     check(report['ended'], 'end_unconfirmed')

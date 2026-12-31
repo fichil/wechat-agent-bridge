@@ -8,11 +8,13 @@ from uuid import uuid4
 import httpx
 from websockets.sync.client import connect
 
-from backend.app.ai_provider import (encode, normalize_image, parse_response,
+from backend.app.ai_provider import (CONTRACT, encode, normalize_image, parse_response,
                                      INPUT_TEXT_LIMIT, OUTPUT_TEXT_LIMIT)
+from backend.app.ai_memory import MEMORY_INSTRUCTIONS
 from backend.app.conversations import ConversationError
 from backend.app.reply_media import parse_reply, summarize_memory
 from backend.app.role_evolution import merge_role_patch, unique_object
+from .compact import compact
 from .wire import HOST, ProbeError, check, exchange, remaining, session, transcript
 
 PROFILE = dict(name='Vidu S3', provider='custom', protocol='openai_chat_completions',
@@ -47,6 +49,23 @@ def requested_details(doc):
     return [key for key, pattern in DETAILS.items() if key in question and pattern.search(source)]
 
 
+def requested_sticker(doc):
+    """Resolve only an explicit, unique name in an ordered text + sticker request."""
+    if not doc.get('reply_required') or not doc.get('reply_allowed', True) or len(doc.get('reply_target_ids', [])) != 1:
+        return None
+    targets = [m['content'].get('text') or '' for m in doc['messages']
+               if m['message_id'] in doc.get('reply_target_ids', [])]
+    if len(targets) != 1 or re.search('不发|不要|不用|别|无需|取消', targets[0]):
+        return None
+    match = re.search(r'先.{0,5}文字.{0,30}再(?:单独)?发(?:送)?(?:一[张个])?(?:候选的)?'
+                      r'([^，。！？、\s]{1,32}?)表情(?:包)?[。！!.\s]*$', targets[0])
+    if not match:
+        return None
+    matches = [s['asset_id'] for s in doc.get('reply_media', {}).get('stickers', [])
+               if s.get('name') == match[1]]
+    return matches[0] if len(matches) == 1 else None
+
+
 def unpack(body):
     check(body.get('model') == PROFILE['model'] and not body.get('stream'), 'model')
     system, user = body['messages']
@@ -77,7 +96,15 @@ def unpack(body):
     return system['content'], document, images
 
 
-def instructions(doc, error):
+def group_system(system):
+    # Only align Bridge's built-in target. Never rewrite a user instruction.
+    prefix = CONTRACT + '\n' + MEMORY_INSTRUCTIONS + '\n'
+    if system.startswith(prefix):
+        system = prefix.replace('targeting 3000', 'targeting 800') + system[len(prefix):]
+    return system + '\n表格中每行 rows 按 columns 的字段顺序读取。trigger_messages 中的字符串按 message_id 引用 messages 中的原消息。'
+
+
+def instructions(doc, error, *, compact_groups=False):
     media = doc.get('reply_media', {})
     rules = {'output': '忽略角色卡中旧的双字段格式。只输出一个 JSON，以下三个键都要写，值均为字符串。'}
     if doc.get('memory_max_chars'):
@@ -108,9 +135,15 @@ def instructions(doc, error):
     else:
         rules['reply'] = '按群聊语境决定是否参与，沉默时也必须保留 reply 键且其值为 ""。'
     if doc.get('reply_allowed', True) and media.get('capabilities', {}).get('sticker') and media.get('stickers'):
-        rules['media'] = (r'明确要求先文字再发表情时必须同时输出这两段。照抄 example_reply 的分隔格式，'
-                          r'只替换示例文字和候选 ID。[[SPLIT]] 两侧各用一次 \n，不用空格，不双重转义。')
-        rules['example_reply'] = '示例文字\n[[SPLIT]]\n[[STICKER:' + media['stickers'][0]['asset_id'] + ']]'
+        rules['media'] = (r'明确要求先文字再发表情时必须同时输出这两段。照抄 example_reply 的分隔格式。'
+                          r'[[SPLIT]] 两侧各用一次 \n，不用空格，不双重转义。')
+        requested = requested_sticker(doc)
+        if requested:
+            rules['media'] += '本轮点名了唯一的候选表情，保留 example_reply 中的素材 ID，只替换文字。'
+        else:
+            rules['media'] += '只替换示例文字和候选 ID。'
+        example = requested or media['stickers'][0]['asset_id']
+        rules['example_reply'] = '示例文字\n[[SPLIT]]\n[[STICKER:' + example + ']]'
     if error:
         rules['correction'] = '上一候选已拒绝，未发送也未更新记忆。请检查字段、权限和分段，重新给出完整 JSON。错误码 ' + error
         if error in ('reply_invalid', 'media_order', 'unknown_media'):
@@ -119,9 +152,11 @@ def instructions(doc, error):
             rules['correction'] += '。reply 没有回答图片问题，按本轮 answer 要求在回复中明确写出图像细节。'
         if error == 'missing_patch':
             rules['correction'] += '。上次漏了 role_card_update，不改卡也要明确写 "role_card_update":""。'
+        if error == 'wrong_sticker':
+            rules['correction'] += '。表情与本轮点名的素材不符，使用 example_reply 中的准确 ID。'
     rules['format'] = dict(memory='更新后的完整摘要', reply='本轮回复' if doc.get('reply_required') else '',
                            role_card_update='')
-    return encode(dict(doc, output_contract=rules))
+    return encode(dict(compact(doc) if compact_groups else doc, output_contract=rules))
 
 
 def completion(raw):
@@ -173,12 +208,16 @@ def validate(raw, doc):
                      if m['message_id'] in doc.get('reply_target_ids', [])]
             if any(re.search(r'先.{0,5}文字.{0,30}再.{0,8}发.{0,8}表情', t or '') for t in texts):
                 check([p['kind'] for p in parts][:2] == ['text', 'sticker'], 'media_order')
+            requested = requested_sticker(doc)
+            if requested:
+                check(len(parts) >= 2 and parts[0]['kind'] == 'text' and parts[1]['kind'] == 'sticker'
+                      and parts[1].get('reference') == requested, 'wrong_sticker')
         return completion(raw)
     except ConversationError as exc:
         raise ProbeError(exc.code) from None
 
 
-def read_answer(receive, deadline, *, vision=False, not_before=0):
+def read_answer(receive, deadline, *, vision=False, not_before=0, stats=None):
     raw = ''
     start = time.monotonic()
     quiet_until = deadline
@@ -196,7 +235,11 @@ def read_answer(receive, deadline, *, vision=False, not_before=0):
             raise
         if kind != 10 or (vision and time.monotonic() < max(start + 1.5, not_before)):
             continue
+        if stats is not None:
+            stats['frames'] += 1
         part, final = transcript(frame.get('payload') or frame)
+        if stats is not None and part.strip() and stats['first_ms'] is None:
+            stats['first_ms'] = round((time.monotonic() - start) * 1000)
         raw = part if part.startswith(raw) else raw + part
         check(len(raw.encode()) <= (4096 if vision else OUTPUT_TEXT_LIMIT), 'oversized')
         if vision:
@@ -230,35 +273,58 @@ def live_body(avatar, system, vision):
 
 
 class Adapter:
-    def __init__(self, browser, key, avatar, record):
+    def __init__(self, browser, key, avatar, record, *, reserve=None):
         self.browser = browser
         self.avatar = avatar
         self.key = key
         self.record = record
+        self.reserve = reserve
         self.blocked = False
 
     def run(self, system, vision, on_ready, end):
         check(not self.blocked, 'billing_unconfirmed')
+        minimum = 30 if vision else 15
+        check(remaining(end) >= minimum, 'deadline')
         body = live_body(self.avatar, system, vision)
         report = {}
+        opening = time.monotonic()
         with self.browser.open(vision, end) as join, httpx.Client(
                 base_url='https://' + HOST, headers={'Authorization': 'Token ' + self.key},
                 trust_env=False, follow_redirects=False, timeout=10) as client:
             def dialog(*args):
-                return exchange(*args, vision, on_ready)
-            check(remaining(end) > 5, 'deadline')
+                def observe(send, receive, ask, start, deadline):
+                    return on_ready(send, receive, ask, start, deadline, report['turns'])
+                return exchange(*args, vision, observe)
+            # No payment if there is no usable time left for generation.
+            check(remaining(end) >= minimum, 'deadline')
+            opened_ms = round((time.monotonic() - opening) * 1000)
+            if self.reserve is not None:
+                try:
+                    self.reserve()
+                except Exception:
+                    self.blocked = True
+                    raise
             try:
-                return session(client, self.key, body, join, report, min(end, time.monotonic()+45), dialog, connect)
+                return session(client, self.key, body, join, report, min(end, time.monotonic()+45),
+                               dialog, connect, verify_by=end+8)
             finally:
+                if report:
+                    report.update(rtc_open_ms=opened_ms, rebuilt=join.rebuilt)
                 if not report.get('ended') and not (400 <= report.get('create_http', 0) < 500):
                     self.blocked = True
-                self.record(report, self.blocked)
+                try:
+                    self.record(report, self.blocked)
+                except Exception:
+                    self.blocked = True
+                    raise
 
-    def complete(self, body):
-        end = time.monotonic() + 76
+    def complete(self, body, *, started=None, compact_groups=True):
+        end = (time.monotonic() if started is None else started) + 76
         system, doc, images = unpack(body)
+        if doc.get('memory_max_chars'):
+            system = group_system(system)
         if images:
-            def describe(send, receive, ask, start, deadline):
+            def describe(send, receive, ask, start, deadline, turns=None):
                 for jpeg, msg in zip(images, (m for m in doc['messages'] if 'image_reference' in m['content'])):
                     not_before = ask(jpeg)
                     caption = read_answer(receive, deadline, vision=True, not_before=not_before)
@@ -268,18 +334,28 @@ class Adapter:
                             trigger['content']['image_description'] = caption
             self.run(system, True, describe, end)
 
-        def generate(send, receive, ask, start, deadline):
+        def generate(send, receive, ask, start, deadline, turns=None):
             error = None
             for attempt in range(2):
-                remaining(deadline)
-                send(102, dict(text_dialog=dict(msg_id=uuid4().hex, content=instructions(doc, error))))
-                raw = read_answer(receive, deadline)
+                content = instructions(doc, error, compact_groups=compact_groups)
+                stats = dict(phase='correction' if attempt else 'initial', input_bytes=len(content.encode()),
+                             frames=0, first_ms=None, available_ms=round(remaining(deadline)*1000))
+                if turns is not None:
+                    turns.append(stats)
                 try:
-                    return validate(raw, doc)
+                    send(102, dict(text_dialog=dict(msg_id=uuid4().hex, content=content)))
+                    raw = read_answer(receive, deadline, stats=stats)
+                    try:
+                        return validate(raw, doc)
+                    except ProbeError as exc:
+                        error = stats['rejected'] = str(exc)
+                        if attempt or error not in ('missing_patch', 'ai_response_invalid', 'ai_empty_reply',
+                                                    'reply_invalid', 'media_order', 'memory_limit', 'unknown_media',
+                                                    'missing_visual_detail', 'wrong_sticker'):
+                            raise
                 except ProbeError as exc:
-                    error = str(exc)
-                    if attempt or error not in ('missing_patch', 'ai_response_invalid', 'ai_empty_reply',
-                                                'reply_invalid', 'media_order', 'memory_limit', 'unknown_media',
-                                                'missing_visual_detail'):
-                        raise
+                    stats['error'] = str(exc)
+                    raise
+                finally:
+                    stats['remaining_ms'] = max(0, round((deadline-time.monotonic())*1000))
         return self.run(system, False, generate, end)

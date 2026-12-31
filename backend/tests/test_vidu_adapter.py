@@ -52,11 +52,14 @@ class AdapterTests(unittest.TestCase):
         self.assertNotIn('data_base64', instructions(actual, None))
         self.assertEqual(actual['trigger_messages'][0]['content'], {'image_reference': 'ordered_media'})
 
-    def test_authentication_busy_and_unsupported_paths_never_bill(self):
+    @patch('vidu_adapter.service.log')
+    def test_authentication_busy_and_unsupported_paths_never_bill(self, log):
         with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
             server.auth = b'Bearer fake'
             server.adapter = Mock()
             server.lock = threading.Lock()
+            server.state = None
+            server.queue_seconds = 0.02
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             url = 'http://127.0.0.1:' + str(server.server_port)
@@ -66,7 +69,10 @@ class AdapterTests(unittest.TestCase):
                     client.headers['Authorization'] = 'Bearer fake'
                     self.assertEqual(client.post('/v1/audio/speech', json={}).status_code, 404)
                     with server.lock:
-                        self.assertEqual(client.post('/v1/chat/completions', json={}).status_code, 429)
+                        response = client.post('/v1/chat/completions', json={})
+                        self.assertEqual(response.status_code, 422)
+                        self.assertEqual(response.json()['reason'], 'queue_timeout')
+                        self.assertEqual(log.call_args.kwargs['error'], 'queue_timeout')
                 server.adapter.complete.assert_not_called()
             finally:
                 server.shutdown()
@@ -77,6 +83,7 @@ class AdapterTests(unittest.TestCase):
         with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
             server.auth = b'Bearer fake'
             server.lock = threading.Lock()
+            server.queue_seconds = 0.02
             server.state = None
             server.adapter = Mock()
             server.adapter.complete.side_effect = [ProbeError('text_incomplete_timeout'), ValueError('private')]

@@ -1,30 +1,29 @@
 """Serve one authenticated RTC page on a random loopback port for Edge."""
 import base64
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager, ExitStack, suppress
 from hashlib import sha256
 from pathlib import Path
 import queue
 import secrets
-import subprocess
 import threading
 import time
 
 import httpx
 from websockets.sync.server import serve
 
+from .edge import Edge
 from .wire import check, remaining, ProbeError
 
 HERE = Path(__file__).resolve().parent
 SDK = 'https://g.alicdn.com/apsara-media-box/imp-web-rtc/7.1.9/aliyun-rtc-sdk.js'
 SDK_HASH = '8100338351ce622a1d25e26997247e55b09135f458b90e748995b357ce26e376'
 AUDIO_HASH = '43bb2c6490bb281e06acac8ecf6c8b6a6ea81db7cb91ad9d0160b594f3891273'
-EDGE = Path(r'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe')
 
 
 class Browser:
     def __init__(self, state):
         self.state = state
-        self.closing = None
+        self.edge = None
         cache = state / 'rtc-sdk.js'
         sdk = cache.read_bytes() if cache.exists() else httpx.get(
             SDK, timeout=15, trust_env=False, follow_redirects=False).raise_for_status().content
@@ -38,13 +37,48 @@ class Browser:
         self.page = '<!doctype html><meta name="referrer" content="no-referrer"><script>' + (
             HERE / 'rtc.js').read_text('utf-8') + '</script>'
 
+    def close(self):
+        edge, self.edge = self.edge, None
+        if edge is not None:
+            edge.close()
+
+    def prewarm(self):
+        with self.open(False, time.monotonic() + 30):
+            pass  # SDK initialization only. No Vidu create or RTC join.
+        check(self.edge is not None and self.edge.proc.poll() is None, 'edge_prewarm')
+
     @contextmanager
     def open(self, vision, deadline):
-        # Windows may finish terminating a process asynchronously under memory
-        # pressure. Never discard an accepted, already billed reply for this.
-        if self.closing is not None:
-            self.closing.wait(timeout=min(6, remaining(deadline)))
-            self.closing = None
+        # The service admits a single owner. Never retry after control passes
+        # to the caller: session creation may already have been billed.
+        for attempt in range(2):
+            remaining(deadline)
+            stack = ExitStack()
+            try:
+                rebuilt = bool(attempt) or self.edge is not None and self.edge.proc.poll() is not None
+                if self.edge is None or rebuilt:
+                    self.close()
+                    self.edge = Edge(self.state / 'edge-warm')
+                join = stack.enter_context(self._page(vision, min(deadline, time.monotonic() + 12)))
+            except Exception:
+                self.close()
+                if attempt:
+                    raise
+                continue
+            try:
+                join.rebuilt = rebuilt
+                yield join
+            finally:
+                try:
+                    stack.close()
+                except Exception:
+                    # A failed disposal poisons the browser, never a verified reply.
+                    with suppress(Exception):
+                        self.close()
+            return
+
+    @contextmanager
+    def _page(self, vision, deadline):
         path = '/' + secrets.token_urlsafe(28) + '/'
         ready = queue.Queue(maxsize=1)
         done = threading.Event()
@@ -72,46 +106,42 @@ class Browser:
             host = '127.0.0.1:' + str(server.socket.getsockname()[1])
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
-            args = [str(EDGE), '--headless=new', '--no-first-run', '--disable-background-networking',
-                    '--disable-extensions', '--inprivate', '--use-fake-device-for-media-stream',
-                    '--autoplay-policy=no-user-gesture-required', '--mute-audio', '--disable-sync',
-                    '--user-data-dir=' + str(self.state / ('video' if vision else 'audio')),
-                    'http://' + host + path]
-            proc = subprocess.Popen(args, creationflags=subprocess.CREATE_NO_WINDOW,
-                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             try:
-                try:
-                    ws = ready.get(timeout=min(15, remaining(deadline)))
-                except queue.Empty:
-                    raise ProbeError('rtc_open') from None
-
-                def command(action, end, **data):
-                    import json
-                    sent = time.monotonic()
-                    ws.send(json.dumps(dict(action=action, **data)))
-                    result = ws.recv(timeout=min(10, remaining(end)))
-                    if action == 'ask' and result.startswith('ask:'):
-                        duration = float(result[4:])
-                        check(5 < duration < 12, 'rtc_audio_duration')
-                        return sent + duration
-                    check(action != 'ask' and result == action, 'rtc_' + action)
-
-                def join(rtc, end):
-                    check(rtc.get('provider', 'artc') == 'artc' and rtc.get('token') and
-                          rtc.get('user_id'), 'invalid_rtc')
-                    command('join', end, token=rtc['token'], user=str(rtc['user_id']))
-                    return lambda jpeg: command('ask', end, jpeg=jpeg)
-
-                command('init', deadline, audio=self.audio if vision else None)
-                yield join
-                with suppress(Exception):
-                    command('leave', time.monotonic() + 1)
+                with self.edge.page('http://' + host + path, deadline) as context:
+                    try:
+                        ws = ready.get(timeout=min(8, remaining(deadline)))
+                    except queue.Empty:
+                        raise ProbeError('rtc_open') from None
+                    with ExitStack() as cleanup:
+                        yield self._initialize(ws, vision, deadline, context, cleanup)
             finally:
                 done.set()
                 server.shutdown()
                 thread.join(1)
-                try:
-                    proc.wait(timeout=0.6)
-                except subprocess.TimeoutExpired:
-                    proc.terminate()
-                    self.closing = proc
+
+    def _initialize(self, ws, vision, deadline, context, cleanup):
+        def command(action, end, **data):
+            import json
+            sent = time.monotonic()
+            ws.send(json.dumps(dict(action=action, **data)))
+            result = ws.recv(timeout=min(10, remaining(end)))
+            if action == 'ask' and result.startswith('ask:'):
+                duration = float(result[4:])
+                check(5 < duration < 12, 'rtc_audio_duration')
+                return sent + duration
+            check(action != 'ask' and result == action, 'rtc_' + action)
+
+        def leave():
+            with suppress(Exception):
+                command('leave', time.monotonic() + 1)
+
+        def join(rtc, end):
+            check(rtc.get('provider', 'artc') == 'artc' and rtc.get('token') and
+                  rtc.get('user_id'), 'invalid_rtc')
+            command('join', end, token=rtc['token'], user=str(rtc['user_id']))
+            cleanup.callback(leave)
+            return lambda jpeg: command('ask', end, jpeg=jpeg)
+
+        command('init', deadline, audio=self.audio if vision else None)
+        join.context = context
+        return join
