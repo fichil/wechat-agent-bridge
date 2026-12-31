@@ -12,7 +12,9 @@ from tools.package_vidu import package
 
 class PluginTests(TestCase):
     def setUp(self):
-        self.root = Path(self.enterContext(TemporaryDirectory()))
+        # Match bridge_paths.DATA. Hosted Windows runners can supply an 8.3
+        # alias in TEMP, while the plugin verifies canonical component paths.
+        self.root = Path(self.enterContext(TemporaryDirectory())).resolve(strict=True)
         self.enterContext(patch.object(manager, "HOME", self.root / "installed"))
         self.enterContext(patch.object(manager, "LEGACY", None))
         self.enterContext(patch.object(manager, "occupied", return_value=False))
@@ -35,6 +37,16 @@ class PluginTests(TestCase):
         with patch.object(manager, "available") as latest:
             manager.ensure()
         latest.assert_not_called()
+
+    def test_changed_component_is_rejected_before_launch(self):
+        with patch.object(manager, "asset", return_value=self.archive):
+            manager.install(self.release, self.manifest)
+        worker = manager.folder(self.manifest) / "vidu_adapter" / "worker.py"
+        worker.write_bytes(b"changed")
+        with patch.object(manager.subprocess, "run") as launch:
+            with self.assertRaisesRegex(ValueError, "damaged plugin"):
+                manager.invoke(self.manifest, "check")
+            launch.assert_not_called()
 
     def test_compatible_is_unchanged_and_failed_upgrade_does_not_switch(self):
         manager.switch(dict(active=self.manifest))
