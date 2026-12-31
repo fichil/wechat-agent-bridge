@@ -1,0 +1,496 @@
+.bridge-desk {
+  --brand: #087962;
+  --label: #617573;
+  --line: #dfe9e5;
+  --ink: #192d30;
+  --tint: #e6f6ef;
+  --el-color-primary: var(--brand);
+  display: grid;
+  grid-template-columns: 168px minmax(0, 1fr);
+  min-height: 100dvh;
+  background: #f4f7f7;
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.bridge-rail {
+  background: white;
+  border-right: 1px solid var(--line);
+  padding: 18px 12px;
+  position: sticky;
+  top: 0;
+  height: 100dvh;
+  overflow: auto;
+}
+.bridge-logo,
+.bridge-rail nav a,
+.bridge-top,
+.console-heading,
+.spread,
+.surface-heading,
+.console-actions,
+.workspace-hub,
+.bridge-accounts,
+.order-list,
+.checks,
+.step,
+.radio-row,
+.order-chip,
+.bridge-accounts a {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.bridge-logo {
+  font-size: 16px;
+  letter-spacing: 0.4px;
+  justify-content: center;
+  margin: 2px 0 27px;
+}
+.bridge-rail nav {
+  display: grid;
+  gap: 6px;
+}
+.bridge-rail nav a {
+  padding: 12px;
+  border-radius: 9px;
+  font-weight: 550;
+  color: #526362;
+  white-space: nowrap;
+}
+.bridge-rail nav a:hover,
+.bridge-row:hover {
+  background: #f3f9f6;
+}
+.bridge-rail nav a.here,
+.bridge-row.picked {
+  background: var(--tint);
+  color: var(--brand);
+}
+.bridge-body,
+.bridge-view,
+.surface,
+.console-page,
+.bridge-row,
+.console-detail,
+.spread > * {
+  min-width: 0;
+}
+.bridge-top,
+.console-heading,
+.spread,
+.surface-heading,
+.step {
+  justify-content: space-between;
+}
+.bridge-top {
+  padding: 12px 3%;
+  border-bottom: 1px solid var(--line);
+  background: #ffffffa6;
+}
+.bridge-top > span {
+  color: var(--brand);
+  font-size: 11px;
+  font-weight: 750;
+  letter-spacing: 2px;
+}
+.bridge-view {
+  max-width: 1630px;
+  margin: 0 auto;
+  padding: 26px 3% 44px;
+}
+.bridge-view .workspace-page,
+.bridge-view .workspace-layout,
+.bridge-view .workspace-content,
+.bridge-view .accounts-page {
+  position: static;
+  width: 100%;
+  height: auto;
+  min-height: 0;
+  max-height: none;
+  max-width: none;
+  overflow: visible;
+  display: block;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+  background: none;
+}
+.bridge-view .workspace-content,
+.bridge-view > .role-layout,
+.bridge-view > .role-toolbar,
+.surface {
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: 0 3px 12px #17493504;
+}
+.bridge-view .workspace-content,
+.bridge-view > .role-toolbar,
+.bridge-view > .role-layout {
+  padding: 18px;
+}
+.workspace-hub,
+.console-heading,
+.bridge-accounts {
+  margin: 0 0 19px;
+  flex-wrap: wrap;
+}
+.workspace-hub strong {
+  font-size: 19px;
+  margin-right: 6px;
+}
+.workspace-hub a,
+.bridge-accounts a {
+  background: white;
+  padding: 7px 13px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+.workspace-hub a.router-link-active {
+  background: var(--brand);
+  color: white;
+}
+.console-page h1,
+.console-page h2,
+.console-page h3 {
+  margin: 0;
+  font-weight: 650;
+}
+.console-page h1 {
+  font-size: 26px;
+}
+.console-page h2 {
+  font-size: 18px;
+}
+.console-page h3 {
+  font-size: 15px;
+  margin: 24px 0 8px;
+}
+.console-page p {
+  color: var(--label);
+  margin: 5px 0 12px;
+}
+.console-heading p {
+  margin: 3px 0 0;
+}
+.console-page small {
+  color: var(--label);
+  font-size: 12px;
+}
+.bridge-accounts i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #a2b2af;
+}
+.bridge-accounts i.online {
+  background: #15a676;
+  box-shadow: 0 0 0 3px var(--tint);
+}
+.dual {
+  display: grid;
+  grid-template-columns: minmax(260px, 32%) minmax(0, 1fr);
+  align-items: start;
+  gap: 18px;
+}
+.surface-heading {
+  padding: 18px;
+}
+.rail-list {
+  overflow-y: auto;
+  max-height: calc(100dvh - 200px);
+  overscroll-behavior: contain;
+}
+.bridge-row,
+.add-api {
+  display: block;
+  width: 100%;
+  padding: 16px 18px;
+  font: inherit;
+  text-align: left;
+  color: inherit;
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: transparent;
+  cursor: pointer;
+}
+.bridge-row.picked {
+  box-shadow: inset 3px 0 var(--brand);
+}
+.bridge-row strong,
+.bridge-row p {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bridge-row .spread + small {
+  display: block;
+  margin-top: 8px;
+}
+.pill,
+.order-chip,
+.checks label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-radius: 8px;
+  background: var(--tint);
+  color: #08684d;
+  padding: 5px 9px;
+  font-size: 13px;
+}
+.pill {
+  flex: none;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 30px;
+}
+.console-page .issue {
+  color: #a04512;
+  background: #fff1e2;
+}
+.console-page p.issue,
+.incoming,
+.agent-extra {
+  padding: 14px 16px;
+  border-radius: 10px;
+  margin: 18px 0;
+}
+.incoming,
+.agent-extra {
+  background: #f5f8f7;
+  white-space: pre-line;
+}
+.console-detail,
+.empty {
+  padding: 24px;
+}
+.empty {
+  text-align: center;
+  color: var(--label);
+  padding-block: 64px;
+}
+.empty img {
+  margin-bottom: 14px;
+}
+.console-actions,
+.checks,
+.order-list {
+  flex-wrap: wrap;
+}
+.console-actions .el-button + .el-button {
+  margin-left: 0;
+}
+.console-actions a,
+.empty a,
+.add-api,
+.settings-note a {
+  color: var(--brand);
+  font-weight: 600;
+}
+.console-detail > .console-actions,
+.checks {
+  margin: 20px 0 6px;
+}
+.rail-list .console-actions {
+  padding: 14px;
+}
+.step,
+.order-line,
+.radio-row {
+  border-top: 1px solid var(--line);
+  padding: 15px 0;
+  gap: 16px;
+}
+.step b {
+  font-weight: 550;
+  color: #316859;
+  text-align: right;
+}
+.console-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2010;
+  background: #142c2966;
+  display: grid;
+  place-items: center;
+  padding: 15px;
+}
+.console-overlay section {
+  width: min(100%, 460px);
+  max-height: 90dvh;
+  overflow: auto;
+}
+.console-overlay small {
+  display: block;
+}
+.console-page input {
+  accent-color: var(--brand);
+}
+.console-page label,
+.console-page summary {
+  cursor: pointer;
+}
+.console-page summary {
+  font-weight: 600;
+}
+.order-line {
+  display: grid;
+  grid-template-columns: 73px minmax(0, 1fr);
+  align-items: center;
+}
+.order-chip button,
+.order-line select {
+  cursor: pointer;
+  background: white;
+  font: inherit;
+  border: 1px solid var(--line);
+  color: var(--brand);
+  padding: 3px 7px;
+  border-radius: 6px;
+}
+.order-line select {
+  padding: 8px;
+  max-width: 100%;
+}
+.order-line select:disabled,
+.order-chip.off,
+.pill.off {
+  background: #f3f4f4;
+  color: #6d7877;
+}
+.agent-extra .editor-input {
+  display: block;
+  margin: 12px 0;
+  width: 100%;
+}
+#connections {
+  margin-top: 18px;
+}
+#connections > summary {
+  font-size: 16px;
+}
+@media (max-width: 1080px) {
+  .bridge-desk {
+    display: block;
+  }
+  .bridge-rail {
+    padding: 9px 12px;
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    height: auto;
+    position: static;
+    border-bottom: 1px solid var(--line);
+    border-right: 0;
+  }
+  .bridge-logo {
+    margin: 0;
+  }
+  .bridge-logo strong {
+    display: none;
+  }
+  .bridge-rail nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px;
+  }
+  .bridge-rail nav a {
+    font-size: 13px;
+    padding: 8px;
+  }
+  .bridge-view .workspace-content {
+    padding: 12px;
+  }
+}
+@media (max-width: 780px) {
+  .dual,
+  .bridge-view .conversation-layout,
+  .bridge-view .role-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .rail-list,
+  .bridge-view .conversation-list {
+    max-height: 39dvh;
+    min-height: 0;
+  }
+  .bridge-view {
+    padding: 16px 12px;
+  }
+  .console-detail {
+    padding: 16px;
+  }
+  .bridge-rail {
+    align-items: start;
+  }
+  .bridge-rail nav a {
+    padding: 6px 8px;
+  }
+  .bridge-rail svg {
+    display: none;
+  }
+  .bridge-top > span,
+  .bridge-logo {
+    display: none;
+  }
+  .bridge-top {
+    justify-content: flex-end;
+  }
+  .console-page h1 {
+    font-size: 22px;
+  }
+  .console-actions {
+    gap: 7px;
+  }
+  .order-line {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+  .bridge-view .workspace-content {
+    background: transparent;
+    border: 0;
+    padding: 0;
+  }
+  .console-page .spread {
+    flex-wrap: wrap;
+  }
+  .bridge-row .spread {
+    flex-wrap: nowrap;
+  }
+  .bridge-view .role-toolbar,
+  .bridge-view .admin-menu,
+  .bridge-view .editor-actions {
+    flex-wrap: wrap;
+  }
+}
+
+.bridge-desk {
+  height: 100dvh;
+  grid-template-rows: minmax(0, 1fr);
+}
+.bridge-body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.bridge-view {
+  width: 100%;
+  overflow-y: auto;
+  flex: 1;
+}
+@media (max-width: 1080px) {
+  .bridge-desk {
+    display: flex;
+    flex-direction: column;
+  }
+  .bridge-body {
+    flex: 1;
+  }
+  .bridge-rail {
+    flex-shrink: 0;
+  }
+}

@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PYTHON_VERSION = '3.12.16'
 CADDY_VERSION = '2.11.7'
 CADDY_SHA512 = 'c308154504e53755958ffc62d8a2657ab17eefd6dd25c45dbb2c3d93d29519971f77ca652f7d0f2bcb7f980b9ba3822478865e29969d0272d7613550a43152b1'
-DIRECTORIES = ('backend/app/', 'backend/assets/', 'bridge_portable/', 'wechat_account_probe/', 'wechat_conversations/', 'wechat_messages/', 'wechat_sender/', 'wechat_compatibility/', 'native_send/')
+DIRECTORIES = ('integrations/', 'backend/app/', 'backend/assets/', 'bridge_portable/', 'wechat_account_probe/', 'wechat_conversations/', 'wechat_messages/', 'wechat_sender/', 'wechat_compatibility/', 'native_send/')
 EXACT = {'backend/__init__.py','backend/admin.py','backend/compact_group_memory.py','backend/requirements.lock.txt','bridge_paths.py',
          'deploy/Caddyfile.template','deploy/run-installed.ps1','deploy/deploy-task.ps1',
          'deploy/install-tasks.ps1','deploy/open-installed.ps1','deploy/open-console.cmd','scripts/production_server.py','scripts/serve_backend.py',
@@ -42,7 +42,7 @@ def native_build(stage, build):
     # Static CRT also applies to the injected DLL: the remote WeChat process must
     # not depend on the launcher's DLL search path for a private VC runtime.
     commands = [
-        ['cl.exe','/nologo','/std:c++17','/EHsc','/W4','/utf-8','/MT','/O2','/DNDEBUG','/Brepro',str(ROOT/'native_launcher/launcher.cpp'),
+        ['cl.exe','/nologo','/std:c++17','/EHsc','/W4','/utf-8','/MT','/O2','/DNDEBUG','/Brepro',str(ROOT/'windows/native_launcher/launcher.cpp'),
          '/Fe:'+str(stage/'WeChatAgentBridge.exe'),'/Fo:'+str(build/'launcher.obj'),'/link','/SUBSYSTEM:WINDOWS','/MACHINE:X64','/INCREMENTAL:NO','user32.lib','gdi32.lib','comdlg32.lib','shell32.lib'],
         ['cl.exe','/nologo','/std:c++17','/EHsc','/W4','/utf-8','/LD','/MT','/O2','/DNDEBUG','/Brepro',str(ROOT/'native_send/text_bridge.cpp'),
          '/Fe:'+str(native/'bridge_text.dll'),'/Fo:'+str(build/'bridge_text.obj'),'/link','/MACHINE:X64','/INCREMENTAL:NO','bcrypt.lib'],
@@ -88,16 +88,18 @@ def main():
     files=subprocess.check_output(['git','ls-files','-z'],cwd=ROOT).decode().split('\0')
     if args.development:
         files+=subprocess.check_output(['git','ls-files','--others','--exclude-standard','-z'],cwd=ROOT).decode().split('\0')
-    for name in sorted(set(files)):
+    for source in sorted(set(files)):
+        if args.development and not (ROOT/source).is_file(): continue
+        name=source.removeprefix('apps/') if source.startswith('apps/backend/app/') else source
         if name in EXACT or any(name.startswith(prefix) for prefix in DIRECTORIES):
             target=stage/name; target.parent.mkdir(parents=True,exist_ok=True)
-            shutil.copy2(ROOT/name,target)
+            shutil.copy2(ROOT/source,target)
     shutil.copytree(args.runtime.resolve(),stage/'runtime')
     (stage/'runtime/python312._pth').write_text('python312.zip\n.\nLib/site-packages\n..\n../scripts\nimport site\n',encoding='utf-8')
     run([sys.executable,'-m','pip','install','--disable-pip-version-check','--no-compile','--only-binary=:all:',
          '--target',stage/'runtime/Lib/site-packages','-r',ROOT/'backend/requirements.lock.txt'])
-    run(['npm.cmd','--prefix',ROOT/'frontend','run','build'])
-    shutil.copytree(ROOT/'frontend/dist',stage/'frontend/dist')
+    run(['npm.cmd','--prefix',ROOT/'apps/web','run','build','--','--outDir',build/'web'])
+    shutil.copytree(build/'web',stage/'frontend/dist')
     if digest(args.caddy_zip,'sha512') != CADDY_SHA512:
         raise ValueError('Caddy archive checksum mismatch')
     (stage/'bin').mkdir(exist_ok=True)
@@ -109,6 +111,7 @@ def main():
                 (licenses/('Caddy-'+filename)).write_bytes(source.read(filename))
     native_build(stage,build)
     shutil.copy2(ROOT/'docs/portable-windows.md',stage/'使用说明.txt')
+    shutil.copy2(ROOT/'docs/agent-workbench.md',stage/'agent-workbench.md')
     shutil.copy2(ROOT/'deploy/connect-private.cmd',stage/'连接私人后台.cmd')
     shutil.copy2(ROOT/'deploy/open-console.cmd',stage/'open-console.cmd')
     shutil.copy2(ROOT/'native_send/LICENSE.helper',licenses/'LICENSE.helper')
@@ -119,14 +122,14 @@ def main():
             if child.is_file() and ('license' in child.name.lower() or 'copying' in child.name.lower() or 'notice' in child.name.lower()):
                 target=licenses/'python'/path.name/child.relative_to(path)
                 target.parent.mkdir(parents=True,exist_ok=True); shutil.copy2(child,target)
-    for path in (ROOT/'frontend/node_modules').rglob('package.json'):
+    for path in (ROOT/'apps/web/node_modules').rglob('package.json'):
         if '.cache' in path.parts: continue
         for child in path.parent.iterdir():
             if child.is_file() and child.name.lower().startswith(('license','copying','notice')):
-                target=licenses/'frontend'/path.parent.relative_to(ROOT/'frontend/node_modules')/child.name
+                target=licenses/'frontend'/path.parent.relative_to(ROOT/'apps/web/node_modules')/child.name
                 target.parent.mkdir(parents=True,exist_ok=True); shutil.copy2(child,target)
     (stage/'THIRD_PARTY_NOTICES.txt').write_text('Python '+PYTHON_VERSION+'：runtime/LICENSE.txt 与 licenses/python\nCaddy '+CADDY_VERSION+'：licenses/Caddy-LICENSE\n网页依赖：licenses/frontend\n原生发送派生自 helper，适用非商业使用许可：licenses/LICENSE.helper 与 licenses/native-send-NOTICE.md\n大肥鱼表情来自 PC2005-cloud/dsh-pet，素材非商业许可及 CC BY-NC-SA 4.0 形象出处：backend/assets/dsh-pet/NOTICE.md 与 LICENSE.assets.md\n',encoding='utf-8')
-    manifest=dict(version=args.version,commit=commit,development=args.development,architecture='windows-x64',launcher_protocol=1,
+    manifest=dict(version=args.version,commit=commit,development=args.development,architecture='windows-x64',launcher_protocol=1,agent_protocol=1,
                   python=PYTHON_VERSION,caddy=CADDY_VERSION,database_schema=13,
                   database_compatible_schemas=[9,10,11,12,13],database_output_schemas=[13],
                   files={str(path.relative_to(stage)).replace('\\','/'):digest(path) for path in sorted(stage.rglob('*')) if path.is_file()})

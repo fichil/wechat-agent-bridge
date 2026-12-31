@@ -1,6 +1,6 @@
 # 开发与实现参考
 
-Vue 3 / TypeScript 前端，Python 3.12 / FastAPI 后端。本文保留源码启动、接口、读取器和维护细节；完整接口以 [OpenAPI 契约](../backend/openapi.json) 为准。
+Vue 3 / TypeScript 前端，Python 3.12 / FastAPI 后端。本文保留源码启动、接口、读取器和维护细节；完整接口以 [OpenAPI 契约](../packages/contracts/openapi.json) 为准。
 
 普通用户请先阅读 [安装与升级](portable-windows.md)。文中带日期的验收记录仅描述当次验证。
 
@@ -12,7 +12,7 @@ Vue 3 / TypeScript 前端，Python 3.12 / FastAPI 后端。本文保留源码启
 python -m venv .venv-backend
 .\.venv-backend\Scripts\python.exe -m pip install -r backend\requirements.lock.txt
 .\.venv-backend\Scripts\python.exe -m backend.admin init
-Push-Location frontend
+Push-Location apps/web
 npm ci
 Pop-Location
 .\scripts\dev.ps1 -Check
@@ -29,7 +29,7 @@ Ctrl+C 停止本次启动拥有的服务及读取子进程，不结束微信或�
 ```powershell
 $env:BRIDGE_ENV = 'development'
 .\.venv-backend\Scripts\python.exe -B -m uvicorn backend.app.main:app --host 127.0.0.1 --port 8765 --workers 1 --no-access-log --forwarded-allow-ips 127.0.0.1
-# 另一个终端，位于 frontend
+# 另一个终端，位于 apps/web
 npm run dev
 ```
 
@@ -80,15 +80,15 @@ npm run dev
 
 ### Agent API 配置与全局默认
 
-侧栏 Agent 支持新增、修改、删除 API 配置及设为默认。API 配置、角色卡和两项默认选择均由所有微信账号共用；会话可分别选择指定角色卡、指定 API，或“使用全局默认”。默认继承不复制 ID，因此切换全局默认后，继承它的会话立即生效；显式选择的会话保持原选择。
+[全局 Agent 与运行总览](agent-workbench.md)按能力设置服务和备用顺序。所有账号和会话使用同一套配置，角色卡可单独选择。
 
 API 配置包含名称、服务商、协议、基础地址、模型名和密钥。预设覆盖 OpenAI、Anthropic、Gemini、Grok、DeepSeek，另支持自定义服务；协议包括 Responses、Chat Completions、Anthropic Messages 和 Gemini GenerateContent。Gemini 可切换 OpenAI 兼容入口，Anthropic 可填写 API 版本和工作空间 ID。地址和模型可编辑；保存先校验格式，再使用合成数据进行真实文本生成和 JSON 测试；测试通过后才提交配置。图片能力单独探测，纯文字 API 仍可保存。测试可能产生 API 费用。
 
 密钥使用当前 Windows 用户的 DPAPI 加密后存入 SQLite，API 查询不返回明文或密文。新增必填；编辑框留空时不提交密钥，保留已有值，填入新值则替换。迁移到其他电脑或 Windows 用户后通常需要重新填写；解密失败会提示，不降级为明文。密钥不进入浏览器持久存储、通知或源码备份。
 
-角色卡与 API 配置各自在从空列表创建第一条时自动设为默认；后续创建不覆盖默认。升级已有数据时，最早创建的角色卡设为默认。默认标记属于本地元数据，不改变角色卡 V2 导出文件。未使用的默认项可删除，删除后清空默认值，不自动选下一条。
+第一张角色卡自动设为默认。新建 HTTP 配置不会自动加入服务名单。默认标记属于本地元数据。
 
-开启 AI 前，后端在事务中解析会话指定项或全局默认，并检查角色卡、API 和密钥能否读取；缺失时开关保持关闭，页面提供配置入口。API 还必须通过文本与 JSON 测试；测试结果只代表该时刻的结果。旧的已开启配置若缺失依赖，会显示“已开启 · 配置缺失”。关闭 AI、修改记忆不受缺失配置限制；修改已开启会话的绑定必须通过校验。
+开启 AI 时核对角色卡和全局文字服务。HTTP 文字服务需通过文本与 JSON 测试。Codex CLI 的实际登录和可用性在运行机检查，失败按全局备用顺序处理。
 
 显式绑定的角色卡/API（含已关闭 AI 的会话）以及被已开启会话通过默认值继承的配置都计入引用数量，使用中禁止删除。要删除被默认继承的配置，可先更换全局默认或关闭相关会话 AI；显式引用需先解除或更换。所有更改通过 WebSocket 同步到其他账号页面，未保存草稿保留。
 
@@ -132,7 +132,7 @@ API 配置包含名称、服务商、协议、基础地址、模型名和密钥�
 | `/ai-defaults/query` | `{}` | 全局默认角色卡、API ID 和独立修订号 |
 | `/ai-defaults/update` | `expected_revision`、`role_card_code` 和/或 `api_profile_id` | 选择全局默认项；省略字段保持原值，不接受空值 |
 
-会话列表额外返回 `ai_enabled` 和 `preferences_revision`，不携带记忆。配置未保存时返回 `ai_enabled=false`、`role_card_code=null`、`api_profile_id=null`、`memory=""`、`revision=0`。更新可提交 `ai_enabled`、`role_card_code`、`api_profile_id` 和 `memory` 中一项或多项；`role_card_code=null` 使用全局默认角色卡，`memory=""` 明确清空记忆，`api_profile_id=null` 使用全局默认 API，其余字段不能用 `null` 清空。查询另返回 `effective`（实际生效项、来源、可用状态与缺失原因）；会话列表增加 `ai_configuration_ready`。未变化的配置保存不递增修订号。
+会话保留 AI 开关、角色卡、记忆和触发设置。旧 api_profile_id 兼容字段返回 null，提交该字段会被拒绝。全局配置使用 /agents/query 和 /agents/update，诊断使用 /agents/cli 和 /agents/vidu，总览使用 /workbench/query 和 /workbench/pause。
 
 新增错误包括 `409 revision_conflict`、`409 role_card_in_use` 和 `404 role_card_not_found`。输入不合法继续返回 `422 invalid_request`。角色卡、API 和默认值通知使用全局 `role_cards/api_profiles/ai_defaults/conversation_preferences/conversations` 资源名；配置通知包含账号、会话 ID 和 `conversation_preferences/conversations` 资源名，不包含角色正文或记忆。重连重新读取，正在编辑的草稿不会被通知覆盖。
 
@@ -159,7 +159,7 @@ WebSocket 地址为 `/api/v1/events`；连接后十秒内发送：
 .\.venv-backend\Scripts\python.exe -B -X utf8 -m unittest discover -s tests_account_probe -v
 .\.venv-backend\Scripts\python.exe -B -X utf8 -m unittest discover -s backend\tests -v
 .\.venv-backend\Scripts\python.exe -B -m backend.export_openapi
-Push-Location frontend
+Push-Location apps/web
 npm run generate:api
 npm run check:api
 npm test
@@ -179,7 +179,7 @@ Pop-Location
 用户活动附近的焦点事件不能据此归因给读取器；报告可为 `inconclusive`，不会虚报零干扰。浏览器截图只使用合成资料。
 兼容的原会话/消息验收脚本使用隔离临时数据库；真实 API/UI 验收脚本需要匹配此版 JSON 契约。
 
-主要实现：`backend/app/storage.py` 管理数据库，`runtime.py` 管理共享队列与十秒调度，`events.py` 管理通知，`wechat_messages/incremental.py` 管理来源基线与增量。
+主要实现：`apps/backend/app/storage.py` 管理数据库，`runtime.py` 管理共享队列与十秒调度，`events.py` 管理通知，`wechat_messages/incremental.py` 管理来源基线与增量。
 前端类型由 Pydantic/OpenAPI 生成，变更契约必须重新导出和运行 `check:api`。
 
 静态表情与 GIF 的实现及验收见 [2026-10-29 表情验收记录](acceptance-stickers-2026-10-29.md)。参考 [wx4auto 媒体说明](https://wx4auto.lightisle.cn/docs/multimodal/)、[WeFlow 表情解析和缓存流程](https://github.com/hicccc77/WeFlow/blob/main/electron/services/chatService.ts)、[微信 4.x 表情库字段](https://github.com/Rikkkum/wx_emoji_windows/blob/main/scripts/export/wxemoticon-js.mjs)；本项目独立实现受限下载与原有读取链路集成，没有引入上述客户端库或复制其实现。
@@ -369,7 +369,7 @@ AI 可在 `role_card_edit_allowed=true` 的新对话中自主调整长期角色�
 
 待处理总数和明细均包含待处理、处理中和失败的消息。已纳入记忆的消息不再计数。覆盖记录绑定实际内容指纹，修正消息、补齐转写会重新处理。记忆与本批标签在同一 SQLite 事务提交。手工修改记忆有独立修订号，旧响应无法覆盖；关闭 AI 取消本地结果应用。每个新任务都从会话指定的 API 开始，未指定时使用全局默认 API。调用失败后按列表顺序向后切换，末尾回到开头，跳过未验证、密钥不可读或能力不匹配的配置。备用 API 仅用于当前任务，服务重启后该任务接着原进度执行。所有适用 Agent 首次尝试均失败后，暂时错误默认额外重试 10 次，整个任务共享次数，可设置为 0–100；0 仍允许首次遍历备用。耗尽后暂停并保留待回复消息。重试可能增加服务商用量，不承诺远端恰好执行一次。
 
-会话设置显示配置的 API 和可用列表的首个 Agent，任务日志记录每次实际调用的 Agent 和结果。私聊每条有效新消息都进入回复流程，连续消息可以合并回复；有回复目标却返回空文本会触发切换／重试，不消费消息和记忆。菜单导航成功后右侧内容区回到顶部，再次点击当前菜单同样回顶；取消未保存提示则保留位置。
+Agent 页面显示全局能力与顺序，任务日志记录每次实际调用的 Agent 和结果。私聊每条有效新消息都进入回复流程，连续消息可以合并回复；有回复目标却返回空文本会触发切换／重试，不消费消息和记忆。菜单导航成功后右侧内容区回到顶部，再次点击当前菜单同样回顶；取消未保存提示则保留位置。
 
 Grok 推理请求使用 900 秒响应等待预算，其他服务商维持 90 秒，连接建立仍限制为 10 秒。读取等待上限与逐块检查的响应耗时预算一致；服务停止等待同步延长，给在途请求及来源读取留出退出时间。网络错误会区分连接、读取、写入、代理及响应协议阶段，诊断详情仅记录固定异常分类和超时设置，不保存原始异常文本。历史日志未记录的具体网络原因不能事后推断。Grok 等待预算参考 [xAI 官方建议](https://docs.x.ai/developers/model-capabilities/text/best-practices)。
 
@@ -444,7 +444,7 @@ powershell -NoProfile -File scripts/build_native_send.ps1
 
 账号页的“删除本地账号”仅对确认离线的账号开放。确认框列明账号和微信标识，删除该账号聊天、记忆、设置、缓存、任务及日志；不能在工作台撤销。微信客户端数据、共享角色卡/API 和已有导出或部署备份保留。删除期间状态或修订号变化会拒绝操作并刷新；以后重新登录会建立新归档，AI 默认关闭。
 
-会话设置中的 `ai_max_retries` 对下一轮自动、手动处理和手动重试生效。先依次尝试适用 Agent，全部失败后默认额外重试 10 次，0 关闭额外重试，最大 100。网络错误、超时、HTTP 408/429/5xx、输出结构错误，以及私聊或群内精确 @ 没有生成可发送的回复时，均可延迟重试；认证、权限或明确额度耗尽只尝试其他 Agent，不重复请求该失败配置。额外重试等待为 2、4、8、16、30 秒，此后保持 30 秒，并遵守所选 Agent 的 `Retry-After`；尚未尝试的备用可立即调用。重试沿用持久化请求和群聊批次，重启继续剩余预算；不改变 API 配置测试或微信发送的重试规则。验证见 [Agent 切换与消息回复验收](acceptance-agent-routing-2026-11-02.md)。
+会话设置中的 `ai_max_retries` 对下一轮自动、手动处理和手动重试生效。先依次尝试当前能力明确指定且启用的 Agent，全部失败后默认额外重试 10 次，0 关闭额外重试，最大 100。网络错误、超时、HTTP 408/429/5xx、输出结构错误，以及私聊或群内精确 @ 没有生成可发送的回复时，均可延迟重试；认证、权限或明确额度耗尽只尝试其他 Agent，不重复请求该失败配置。额外重试等待为 2、4、8、16、30 秒，此后保持 30 秒，并遵守所选 Agent 的 `Retry-After`；尚未尝试的备用可立即调用。重试沿用持久化请求和群聊批次，重启继续剩余预算；不改变 API 配置测试或微信发送的重试规则。验证见 [Agent 切换与消息回复验收](acceptance-agent-routing-2026-11-02.md)。
 
 “设置 → 邮件通知”或账号页“邮件通知设置”提供 SMTP 主机、端口、SSL/TLS 或 STARTTLS、发件人、用户名、授权码和单个收件地址。“使用 QQ 邮箱配置”预置 `smtp.qq.com:465`、SSL/TLS，服务器直接连接，不依赖 VPN；填写 QQ 发件地址和 SMTP 授权码，收件地址可继续使用原邮箱。授权码由当前 Windows 用户 DPAPI 加密，服务器及用户名未变时留空保存会保留原值；更换服务器或用户名必须重新填写，不能沿用 Gmail 授权码。先保存配置并点击“发送测试邮件”，核对收件箱后启用。页面显示最近投递状态、失败阶段、错误码、最近尝试及下次重试时间；SMTP 接受不等同于最终进入收件箱。
 

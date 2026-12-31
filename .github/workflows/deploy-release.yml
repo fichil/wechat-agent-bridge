@@ -1,0 +1,62 @@
+name: Deploy approved Windows release
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        required: true
+        description: 重新部署已验收的最新正式版
+        type: string
+permissions:
+  actions: read
+  contents: read
+jobs:
+  deploy:
+    if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (startsWith(github.event.release.tag_name, 'v') && !startsWith(github.event.release.tag_name, 'vidu-') && !github.event.release.prerelease && !github.event.release.draft)
+    runs-on: ubuntu-24.04
+    environment: production
+    timeout-minutes: 160
+    concurrency:
+      group: production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Match published assets to the tested main commit
+        id: verified
+        env:
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+[.][0-9]+[.][0-9]+$ ]]
+          api="repos/$GH_REPO"
+          gh api "$api/releases/latest" | jq -e --arg tag "$TAG" '.tag_name==$tag and .draft==false and .prerelease==false'
+          commit=$(gh api "$api/commits/$TAG" --jq .sha)
+          [[ "$commit" =~ ^[a-f0-9]{40}$ ]]
+          run=$(gh api "$api/actions/artifacts?name=approved-$TAG" | jq -er --arg sha "$commit" '[.artifacts[]|select(.expired==false and .workflow_run.head_sha==$sha and .workflow_run.head_branch=="main")][0].workflow_run.id')
+          gh api "$api/actions/runs/$run" | jq -e --arg sha "$commit" '.path==".github/workflows/release.yml" and .event=="workflow_dispatch" and .head_sha==$sha and .conclusion=="success"'
+          gh run download "$run" -n "approved-$TAG" -D artifact
+          cd artifact
+          name="WeChatAgentBridge-${TAG#v}-windows-x64"
+          for ext in zip zip.sha256 manifest.json; do
+            curl --fail --retry 4 --proto '=https' -sSLO "https://github.com/$GH_REPO/releases/download/$TAG/$name.$ext"
+          done
+          sha256sum --strict -c approved.sha256
+          jq -e --arg sha "$commit" --arg v "${TAG#v}" '.commit==$sha and .version==$v and .development==false' "$name.manifest.json"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+      - name: Upload, switch and verify production
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+        run: |
+          python3 -m venv "$RUNNER_TEMP/bridge-upload"
+          "$RUNNER_TEMP/bridge-upload/bin/python" -m pip install -r scripts/requirements-upload.txt
+          "$RUNNER_TEMP/bridge-upload/bin/python" scripts/deploy_remote.py --artifact artifact --commit '${{ steps.verified.outputs.commit }}' --request-id '${{ github.run_id }}-${{ github.run_attempt }}'

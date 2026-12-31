@@ -25,10 +25,11 @@ def main():
     parser.add_argument('--directory', required=True)
     args = parser.parse_args()
     directory = Path(args.directory).resolve()
-    if not directory.is_relative_to(ROOT / '.local'):
-        raise ValueError('Acceptance output must stay in .local')
+    base = Path(os.environ.get('BRIDGE_TEST_OUTPUT', ROOT/'.local')).resolve()
+    if directory.parent != base/'auth-acceptance' or not directory.name.startswith('https-'):
+        raise ValueError('Use an isolated HTTPS acceptance directory')
     directory.mkdir(parents=True, exist_ok=True)
-    content = render_config('https://bridge.example.test', ROOT / 'frontend/dist')
+    content = render_config('https://bridge.example.test', Path(os.environ.get('BRIDGE_TEST_DIST', ROOT/'apps/web/dist')))
     production = directory / 'Caddyfile.production'
     production.write_text(content, encoding='utf-8')
     # Validate the unmodified deployment template before the local TLS fixture.

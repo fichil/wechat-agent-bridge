@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parent
 MANAGED_ROOT = ROOT.parent.parent if ROOT.parent.name == 'releases' and (ROOT.parent.parent / 'installation.json').is_file() else None
 DEFAULT_DATA = MANAGED_ROOT / 'data' if MANAGED_ROOT else ROOT / ('data' if (ROOT / 'portable-manifest.json').is_file() else '.local')
 DATA = Path(os.environ.get('BRIDGE_DATA_DIR', DEFAULT_DATA)).resolve()
-FRONTEND = ROOT / 'frontend/dist'
+FRONTEND = ROOT / ('apps/web/dist' if (ROOT/'apps/web/package.json').is_file() else 'frontend/dist')
 NATIVE = ROOT / 'bin/native-send' if (ROOT / 'bin/native-send').is_dir() else DATA / 'native-send'
 RECEIPTS = DATA / 'native-send-receipts'
 

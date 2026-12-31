@@ -10,21 +10,6 @@ on:
         description: 中文更新说明
         required: true
         type: string
-      source_ref:
-        description: 构建来源（发布前固定为完整提交）
-        default: main
-        type: choice
-        options:
-          - main
-          - fichil/release-0.4.1-compat
-      make_latest:
-        description: 设为最新正式版（兼容桥接包必须关闭）
-        default: true
-        type: boolean
-      publish:
-        description: 附件验证后直接发布正式版（默认生成草稿）
-        default: false
-        type: boolean
 permissions:
   contents: read
 concurrency:
@@ -37,24 +22,13 @@ jobs:
       commit: ${{ steps.source.outputs.commit }}
     env:
       VERSION: ${{ inputs.version }}
-      SOURCE_REF: ${{ inputs.source_ref }}
-      MAKE_LATEST: ${{ inputs.make_latest }}
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
     steps:
       - name: Validate stable version and branch
         id: source
         run: |
           set -euo pipefail
           [[ "$GITHUB_REF" == refs/heads/main && "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
-          case "$SOURCE_REF" in
-            main) commit="$GITHUB_SHA" ;;
-            fichil/release-0.4.1-compat)
-              [[ "$VERSION" == 0.4.1 && "$MAKE_LATEST" == false ]]
-              commit=$(gh api "repos/$GH_REPO/git/ref/heads/$SOURCE_REF" --jq .object.sha)
-              ;;
-            *) echo '不支持的发布来源'; exit 1 ;;
-          esac
+          commit="$GITHUB_SHA"
           [[ "$commit" =~ ^[a-f0-9]{40}$ ]]
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
   verify:
@@ -71,8 +45,6 @@ jobs:
     env:
       VERSION: ${{ inputs.version }}
       NOTES: ${{ inputs.notes }}
-      PUBLISH: ${{ inputs.publish }}
-      MAKE_LATEST: ${{ inputs.make_latest }}
       SOURCE_COMMIT: ${{ needs.validate.outputs.commit }}
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
@@ -95,20 +67,10 @@ jobs:
           gh release create "$tag" --draft --target "$SOURCE_COMMIT" --title "微信 Agent Bridge $tag" --notes-file "$RUNNER_TEMP/release-notes.md" "$name.zip" "$name.zip.sha256" "$name.manifest.json"
           gh release download "$tag" --dir "$RUNNER_TEMP/validate"
           for ext in zip zip.sha256 manifest.json; do cmp "$name.$ext" "$RUNNER_TEMP/validate/$name.$ext"; done
-          if [[ "$PUBLISH" == true ]]; then gh release edit "$tag" --draft=false --latest="$MAKE_LATEST"; fi
-      - name: Verify published anonymous download
-        if: inputs.publish
-        env:
-          GH_TOKEN: ''
-        run: |
-          set -euo pipefail
-          name="WeChatAgentBridge-${VERSION}-windows-x64"
-          release="https://api.github.com/repos/$GH_REPO/releases/tags/v$VERSION"
-          curl --fail --retry 5 --retry-all-errors -sSL "$release" | jq -e --arg tag "v$VERSION" '.tag_name == $tag and .draft == false and .prerelease == false'
-          if [[ "$MAKE_LATEST" == true ]]; then
-            curl --fail --retry 5 --retry-all-errors -sSL "https://api.github.com/repos/$GH_REPO/releases/latest" | jq -e --arg tag "v$VERSION" '.tag_name == $tag'
-          fi
-          mkdir anonymous && cd anonymous
-          for ext in zip zip.sha256 manifest.json; do curl --fail --retry 5 --retry-all-errors -sSLO "https://github.com/$GH_REPO/releases/download/v$VERSION/$name.$ext"; done
-          sha256sum --strict -c "$name.zip.sha256"
-          cmp "$name.manifest.json" "../package/$name.manifest.json"
+          sha256sum "$name.zip" "$name.manifest.json" "$name.zip.sha256" > ../approved.sha256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: approved-v${{ inputs.version }}
+          path: approved.sha256
+          retention-days: 90
+          if-no-files-found: error

@@ -111,18 +111,7 @@ def start_release(root, release):
 
 
 def drain(data, release, task_id, timeout=2010):
-    current = d.owner(data, release)
-    if not current: return
-    marker = data / 'update-drain.json'
-    d.write(marker, dict(task_id=task_id))
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        ack = d.read(data / 'production/update-drained.json', {})
-        if ack.get('task_id') == task_id and ack.get('pid') in {p.pid for p in current[0].children(recursive=True)}: return
-        if not d.owner(data, release): return
-        time.sleep(.5)
-    marker.unlink(missing_ok=True)
-    raise ValueError('等待在途 AI 或发送任务结束超时，已取消升级。')
+    d.drain(data, release, task_id, timeout)
 
 
 def check_data(data, schemas=(9, 10, 11, 12, 13)):

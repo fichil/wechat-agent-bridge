@@ -39,13 +39,13 @@
 ```powershell
 python -m venv .venv-backend
 .\.venv-backend\Scripts\python.exe -m pip install -r backend\requirements.lock.txt
-Push-Location frontend
+Push-Location apps/web
 npm ci
 npm run build
 Pop-Location
 ```
 
-可将已构建的 `frontend/dist` 与源码一起交付云主机；生产运行不需要 Node.js、`node_modules` 或 Vite。
+可将已构建的 `apps/web/dist` 与源码一起交付云主机；生产运行不需要 Node.js、`node_modules` 或 Vite。
 从 [Caddy 官方发行页](https://github.com/caddyserver/caddy/releases) 下载 Windows amd64 版本并核对对应校验文件，不把执行文件、证书或运行数据提交 Git。
 
 ## 域名配置与启动
@@ -72,7 +72,7 @@ $env:BRIDGE_CADDY = 'C:\Tools\Caddy\caddy.exe'
 ```
 
 `-Check` 检查管理员、构建、Caddy 配置和端口，但不启动服务、不签发证书。端口占用时退出，不抢占其他进程。
-生产入口强制 `BRIDGE_ENV=production`，启动一个仅监听 `127.0.0.1:8765` 的后端与 Caddy。Caddy 仅托管 `frontend/dist`，`/api/*`（含 WebSocket）转发后端，站内深链接回退 `index.html`。Caddy 管理 API 已关闭。
+生产入口强制 `BRIDGE_ENV=production`，启动一个仅监听 `127.0.0.1:8765` 的后端与 Caddy。Caddy 仅托管 `apps/web/dist`，`/api/*`（含 WebSocket）转发后端，站内深链接回退 `index.html`。Caddy 管理 API 已关闭。
 Caddy 覆盖转发的客户端地址与 HTTPS 协议信息；后端仅信任 `127.0.0.1` 代理。请勿额外配置宽泛的可信代理或把后端监听改成公网地址。
 生产日志在 `.local/production/`，启动入口返回后应检查日志及 HTTPS 登录页，确认后端和 Caddy 均成功运行。公网入口 `/api/v1/health` 只返回服务健康标记，不包含账号、聊天或配置；业务与文档不允许匿名读取。
 
@@ -96,7 +96,7 @@ Caddy 覆盖转发的客户端地址与 HTTPS 协议信息；后端仅信任 `12
 ```powershell
 .\.venv-backend\Scripts\python.exe -m unittest discover -s backend/tests -v
 .\.venv-backend\Scripts\python.exe -m backend.export_openapi
-Push-Location frontend
+Push-Location apps/web
 npm run check:api
 npm run test
 npm run build

@@ -69,16 +69,18 @@ class ExecutionTests(RoleTestCase):
 
     def test_message_content_change_and_late_transcript_are_not_lost(self):
         self.configured()
-        self.ingest(1, type="voice", content={"transcript": None})
-        self.assertEqual(self.wait_run(self.start())["status"], "empty")
-        self.assertIsNone(self.store.messages(self.ids[0], self.cids[0])["items"][0]["ai_state"])
-        self.assertEqual(self.store.ai_runs(self.ids[0], self.cids[0])["pending_count"], 0)
+        from test_delivery import DeliveryTests
+        DeliveryTests.delta(self,1,type='voice',content={'transcript':None})
+        self.assertEqual(self.wait_run(self.start())["error"], "asr_waiting")
+        self.assertEqual(self.store.ai_runs(self.ids[0], self.cids[0])["pending_count"], 1)
         self.ingest(1, type="voice", content={"transcript": "语音转写"})
         self.assertEqual(self.store.ai_runs(self.ids[0], self.cids[0])["pending_count"], 1)
-        self.assertEqual(self.wait_run(self.start())["status"], "completed")
+        run=self.wait_run(self.start())
+        self.assertEqual(run["status"],"completed")
+        DeliveryTests.finish(self,run)
         self.ingest(1, type="voice", content={"transcript": "修正后的语音"})
-        self.assertEqual(self.wait_run(self.start())["status"], "completed")
-        self.assertIn("修正后的语音", self.preferences()["memory"])
+        self.assertEqual(self.wait_run(self.start())["status"], "empty")
+        self.assertIn("语音转写", self.preferences()["memory"])
 
     def test_new_message_and_changed_message_during_request_stay_pending(self):
         self.configured(); self.ingest(1)
@@ -139,14 +141,12 @@ class ExecutionTests(RoleTestCase):
         output = io.BytesIO(); Image.new("RGB", (8,8), "red").save(output, "PNG")
         self.store.image(self.ids[0], self.cids[0], image["message_id"], dict(status="available", mime_type="image/png", data_base64=base64.b64encode(output.getvalue()).decode()))
         self.ingest(2)
-        self.assertEqual(self.wait_run(self.start())["message_count"], 1)
-        self.assertEqual(self.store.ai_runs(self.ids[0], self.cids[0])["pending_count"], 0)
+        run=self.wait_run(self.start())
+        self.assertEqual(run["message_count"],2)
+        self.assertIn("未识别",run["media_steps"].values())
         self.store.save_verification(self.profile["profile_id"], 1, dict(status="passed", vision="supported", output_mode="schema"))
-        self.assertEqual(self.store.ai_runs(self.ids[0], self.cids[0])["pending_count"], 1)
-        self.assertEqual(self.wait_run(self.start())["status"], "completed")
-        content = self.provider.requests[-1]["input"][0]["content"]
-        self.assertTrue(content[-1]["image_url"].startswith("data:image/jpeg;base64,"))
-        self.assertNotIn("data_base64", content[0]["text"])
+        self.assertEqual(self.store.ai_runs(self.ids[0], self.cids[0])["pending_count"],0)
+        self.assertNotIn("data_base64",str(self.provider.requests[-1]))
 
     def test_batches_and_input_limits_do_not_mark_omitted_messages(self):
         self.configured()

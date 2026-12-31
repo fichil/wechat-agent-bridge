@@ -180,6 +180,7 @@ class ContentTests(unittest.TestCase):
 
     def test_runtime_has_no_ui_injection_and_network_is_sticker_only(self):
         source = "\n".join(p.read_text(encoding="utf-8") for p in (Path(__file__).resolve().parents[2]/"wechat_messages").glob("*.py"))
+        self.assertTrue(source.strip(), "WeChat reader source directory missing")
         for forbidden in ("SetForegroundWindow", "SetCursorPos", "SendInput", "WriteProcessMemory", "CreateRemoteThread", "SetClipboardData", "pyautogui", "uiautomation", "frida", "requests.", "httpx."):
             self.assertNotIn(forbidden, source)
         for path in (Path(__file__).resolve().parents[2]/"wechat_messages").glob("*.py"):

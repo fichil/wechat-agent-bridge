@@ -1,5 +1,7 @@
 # Vidu S3 统一适配器
 
+> 新版全局 Agent、旧会话迁移、Codex CLI、FFmpeg 与 Vidu 插件详见[工作台指南](agent-workbench.md)。下文仅用于排查旧版本的独立服务。
+
 独立进程仅监听本机回环地址 127.0.0.1 的 18769 端口。Bridge 使用自定义 Agent 和 Chat Completions 协议。这个协议只用于本机通信。适配器只向 Vidu 国内站提交推理请求。现有 Bridge 负责路由、微信收发、记忆持久化、角色卡和百炼语音。
 
 ## 合成验证范围

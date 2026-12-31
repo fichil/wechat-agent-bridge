@@ -75,11 +75,27 @@ class RoleTestCase(unittest.TestCase):
         self.assertEqual(task["status"], "completed", task)
         return self.post("api-profiles/get", profile_id=task["profile_id"])
 
+    def route(self, **routes):
+        policy = self.store.agent_settings()
+        return self.post('agents/update', agents=policy['agents'], routes={**policy['routes'],**routes},
+                         expected_revision=policy['revision'],asr_workspace=policy['asr_workspace'])
+
     def create_api(self, **fields):
         response = self.post("api-profiles/create", **{**dict(name="合成 API", provider="openai", protocol="openai_responses",
             base_url="https://example.test/v1", model="synthetic-model", api_key="synthetic-test-only"), **fields})
         self.assertEqual(response.status_code, 202, response.text)
-        return self.finish_profile(response).json()
+        profile = self.finish_profile(response).json()
+        # Fixtures using HTTP agents opt in explicitly, in the requested test order.
+        policy = self.store.agent_settings()
+        pid = profile['profile_id']
+        policy['agents'][pid] = dict(enabled=True, capabilities=['text','image','tts'])
+        for cap in ('text','image','tts') if getattr(self,'http_speech',False) else ('text','image'):
+            if policy['routes'][cap] in (['codex-cli'],['vidu'],['bailian']):
+                policy['routes'][cap] = []
+            policy['routes'][cap].append(pid)
+        saved = self.post('agents/update',agents=policy['agents'],routes=policy['routes'],expected_revision=policy['revision'])
+        self.assertEqual(saved.status_code,200,saved.text)
+        return self.post("api-profiles/get",profile_id=pid).json()
 
 
 class RoleTests(RoleTestCase):

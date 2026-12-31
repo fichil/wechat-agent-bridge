@@ -256,6 +256,22 @@ def owner(data, release):
         return None
 
 
+def drain(data, release, task_id, timeout=2010):
+    current = owner(data, release)
+    if not current: return
+    marker = data / 'update-drain.json'
+    write(marker, dict(task_id=task_id))
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        ack = read(data / 'production/update-drained.json', {})
+        if ack.get('task_id') == task_id and ack.get('pid') in {p.pid for p in current[0].children(recursive=True)}: return
+        if not owner(data, release): return
+        time.sleep(.5)
+    if read(marker,{}).get('task_id')==task_id:
+        marker.unlink(missing_ok=True)
+    raise ValueError('等待在途 AI 或发送任务结束超时，已取消升级。')
+
+
 def stop(data, release, timeout=2040):
     current = owner(data, release)
     if not current: return
@@ -641,6 +657,10 @@ class Deployment:
                     activated = True
                     wait_healthy(root, request['commit'], active=True)
                     return self.complete(request, current)
+                accepted = next((item for item in read(root/'history.json', [])
+                                 if item['commit']==request['commit']), {})
+                if accepted.get('sha256',request['sha256']) != request['sha256']:
+                    raise ValueError('A different package already exists for this commit')
                 wait_healthy(root, request['commit'], active=True)
                 return self.record(request, 'succeeded', unchanged=True)
             self.record(request, 'preflight')
@@ -648,16 +668,45 @@ class Deployment:
             if repository:
                 if not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', repository): raise ValueError('Invalid repository')
                 opener = http_opener()
-                with opener.open('https://api.github.com/repos/' + repository + '/git/ref/heads/main', timeout=20) as response:
-                    if json.load(response)['object']['sha'] != request['commit']:
-                        return self.record(request, 'superseded')
+                api = 'https://api.github.com/repos/' + repository
+                with opener.open(api + '/releases/latest', timeout=20) as response:
+                    published = json.load(response)
+                tag = published.get('tag_name','')
+                if not re.fullmatch(r'v[0-9]+[.][0-9]+[.][0-9]+',tag) or published.get('prerelease') or published.get('draft'):
+                    raise ValueError('Expected latest stable release')
+                filename = 'WeChatAgentBridge-' + tag[1:] + '-windows-x64.zip'
+                assets = [a for a in published['assets'] if a['name']==filename and a['state']=='uploaded']
+                if len(assets)!=1 or assets[0].get('digest')!='sha256:'+request['sha256']:
+                    return self.record(request,'superseded')
+                with opener.open(api + '/commits/' + tag, timeout=20) as response:
+                    if json.load(response)['sha']!=request['commit']:
+                        return self.record(request,'superseded')
             current = self.preflight(request)
+            if repository:
+                candidate = read(root / 'releases' / request['commit'] / 'portable-manifest.json')
+                previous = read(root / 'releases' / current['commit'] / 'portable-manifest.json')
+                if candidate['version'] != tag[1:] or candidate.get('development'):
+                    raise ValueError('Published version mismatch')
+                if re.fullmatch('[0-9]+[.][0-9]+[.][0-9]+',previous.get('version','')):
+                    if tuple(map(int,candidate['version'].split('.'))) <= tuple(map(int,previous['version'].split('.'))):
+                        return self.record(request,'superseded')
             self.record(request, 'stopping', previous=current['commit'])
-            close_launcher(root / 'releases' / current['commit'])
-            # The deployment lock already excludes console mutations. A busy
-            # window must not leave a transaction blocking future local recovery.
-            write(root / 'transaction.json', {**request, 'previous': current['commit'], 'activated': False})
-            stop(data, root / 'releases' / current['commit'])
+            active_release = root / 'releases' / current['commit']
+            marker = data / 'update-drain.json'
+            try:
+                manifest = read(active_release / 'portable-manifest.json')
+                control = 'backend/app/business_control.py'
+                legacy_drain = (control in manifest.get('files', {}) and
+                                'update-drain.json' in (active_release/control).read_text(encoding='utf-8'))
+                if manifest.get('agent_protocol') or legacy_drain:
+                    self.record(request, 'draining', previous=current['commit'])
+                    drain(data, active_release, request['request_id'])
+                close_launcher(active_release)
+                write(root / 'transaction.json', {**request, 'previous': current['commit'], 'activated': False})
+                stop(data, active_release)
+            finally:
+                if read(marker,{}).get('task_id') == request['request_id']:
+                    marker.unlink(missing_ok=True)
             stopped = True
             database_check(data)
             backup = root / 'backups' / request['request_id'] / 'data'
@@ -695,6 +744,7 @@ class Deployment:
                     wait_healthy(root, current['commit'], active=True)
                     (root / 'transaction.json').unlink(missing_ok=True)
                     self.restore_console(current['commit'])
+                    write(root / 'last-rollback.json', request)
                     return self.record(request, 'rolled_back', error=str(error), activated=activated)
                 except Exception as rollback_error:
                     return self.record(request, 'failed', error=str(error), rollback_error=str(rollback_error), activated=activated)
@@ -703,7 +753,7 @@ class Deployment:
     def complete(self, request, current):
         history = read(self.root / 'history.json', [])
         if not any(x['request_id'] == request['request_id'] for x in history):
-            history.append(dict(commit=request['commit'], previous=current['commit'], request_id=request['request_id']))
+            history.append(dict(commit=request['commit'], previous=current['commit'], request_id=request['request_id'], sha256=request.get('sha256')))
         # A rollback/reapply is another deployment of the same version. Keep
         # three distinct successful versions, each with its latest cold backup.
         versions = {}

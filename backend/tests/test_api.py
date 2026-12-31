@@ -53,7 +53,7 @@ class ApiTests(unittest.TestCase):
         probe.assert_not_called()
 
     def test_exported_openapi_matches_current_routes_and_models(self):
-        saved = json.loads((Path(__file__).resolve().parents[1] / "openapi.json").read_text(encoding="utf-8"))
+        saved = json.loads((Path(__file__).resolve().parents[2] / "packages/contracts/openapi.json").read_text(encoding="utf-8"))
         self.assertEqual(saved, create_app().openapi())
 
     def test_contract_merge_precision_missing_avatar_and_opaque_ids(self):

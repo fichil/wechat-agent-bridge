@@ -148,7 +148,7 @@ class LocalConversationReader:
     def _call(self, account, command, data=None, *, lane="background"):
         if lane not in self.LIMITS:
             raise ProbeError("worker_protocol_invalid")
-        heavy = command in ("read", "messages", "message_image", "changes")
+        heavy = command in ("read", "messages", "message_image", "message_media", "changes")
         timeout = 180 if command in ("messages", "changes") else 60 if heavy else 10
         if not account.instances or not account.wxid:
             raise ProbeError("account_not_found")
@@ -189,6 +189,9 @@ class LocalConversationReader:
 
     def messages(self, account, request):
         return self._call(account, "messages", request)
+
+    def message_media(self, account, request):
+        return self._call(account, "message_media", request)
 
     def message_image(self, account, request):
         return self._call(account, "message_image", request)

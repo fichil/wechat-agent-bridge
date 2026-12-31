@@ -8,6 +8,12 @@ class FakeProvider(Provider):
         self.requests = []
         super().__init__(httpx.MockTransport(self.respond))
 
+    def generate(self, profile, key, envelope, mode):
+        if profile['protocol']=='codex_cli':
+            self.requests.append({'provider':'codex_cli','messages':envelope['messages']})
+            return dict(memory=envelope['memory']+' 合成记忆',reply='合成回复' if envelope.get('reply_allowed') else '',role_card_update='')
+        return super().generate(profile,key,envelope,mode)
+
     def respond(self, request):
         body = json.loads(request.content)
         self.requests.append(body)

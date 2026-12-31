@@ -45,11 +45,11 @@ def main():
                     result = {"valid": True}
                 elif request["command"] == "read":
                     result = reader.read(deadline)
-                elif request["command"] in ("messages", "message_image", "changes"):
+                elif request["command"] in ("messages", "message_image", "message_media", "changes"):
                     if messages is None:
                         from wechat_messages.reader import MessageReader
                         messages = MessageReader(reader)
-                    method = {"messages": messages.read, "message_image": messages.image, "changes": messages.changes}[request["command"]]
+                    method = {"messages": messages.read, "message_image": messages.image, "message_media": messages.media, "changes": messages.changes}[request["command"]]
                     result = method(request["data"], deadline)
                 else:
                     raise ProbeError("worker_protocol_invalid")

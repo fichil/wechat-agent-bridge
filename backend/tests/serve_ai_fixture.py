@@ -50,7 +50,7 @@ class BrowserSpeech:
         self.calls.append(dict(profile_id=profile['profile_id'],voice=voice,text=text,instructions=kwargs.get('instructions','')))
         return encode_audio(make_wav(b'\0\0' * 2400))
 app = create_app(accounts, database_path=":memory:", conversation_reader=reader, message_reader=reader, monitor=False, ai_provider=provider,send_transport=sender,send_auto=True,
-                 auth_path=':memory:', auth_config=AuthConfig('development', 'http://127.0.0.1:15173', ('http://127.0.0.1:18765',)),speech_provider=BrowserSpeech())
+                 auth_path=':memory:', auth_config=AuthConfig('development', 'http://127.0.0.1:15183', ('http://127.0.0.1:18783',)),speech_provider=BrowserSpeech())
 original_lifespan = app.router.lifespan_context
 
 
@@ -93,7 +93,8 @@ def reset():
             store.db.execute("DELETE FROM ai_runs")
             store.db.execute("DELETE FROM ai_sessions")
             store.db.execute("DELETE FROM metadata WHERE key GLOB 'ai_agent_route:*'")
-            store.db.execute("DELETE FROM metadata WHERE key='speech-service:bailian'")
+            store.db.execute("DELETE FROM metadata WHERE key='speech-service:bailian' OR key GLOB 'agents:*'")
+            store.db.execute('DELETE FROM agent_pauses')
             store.db.execute("DELETE FROM ai_message_state")
             store.db.execute("DELETE FROM messages")
             store.db.execute("DELETE FROM history_ranges")
@@ -170,4 +171,4 @@ def source_logs(body: dict):
 
 
 if __name__ == "__main__":
-    uvicorn.run(app, host="127.0.0.1", port=18765, access_log=False)
+    uvicorn.run(app, host="127.0.0.1", port=18783, access_log=False)

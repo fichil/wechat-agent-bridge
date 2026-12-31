@@ -1,5 +1,5 @@
 // Headless RTC. Receive-only unless explicitly given the synthetic vision fixture.
-const { chromium } = require("../frontend/node_modules/playwright");
+const { chromium } = require("../apps/web/node_modules/playwright");
 const { createHash } = require("node:crypto");
 const { createInterface } = require("node:readline");
 const { readFileSync } = require("node:fs");

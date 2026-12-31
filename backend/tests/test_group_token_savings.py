@@ -75,7 +75,7 @@ class GroupTokenSavingsTests(RoleTestCase):
             self.delta(i, type='image', content={}); self.cache_image(i)
         self.mention(10)
         run = self.start()
-        images = [m for m in self.envelope()['messages'] if m['content'].get('image_reference')]
+        images = [m for m in self.envelope()['messages'] if m['content'].get('visual_content')=='red']
         self.assertEqual(run['message_count'], 10)
         self.assertEqual(len(images), 3)
         self.assertTrue(run['round_final'])
@@ -89,7 +89,7 @@ class GroupTokenSavingsTests(RoleTestCase):
         envelope = self.envelope()
         self.assertEqual(len(envelope['context_only_ids']), 1)
         self.assertEqual(len(envelope['messages']), 2)
-        self.assertEqual(sum(bool(m['content'].get('image_reference')) for m in envelope['messages']), 1)
+        self.assertEqual(sum(m['content'].get('visual_content')=='red' for m in envelope['messages']), 1)
         self.assertEqual(self.ready(), [])
         self.assertTrue(second['round_final'])
 

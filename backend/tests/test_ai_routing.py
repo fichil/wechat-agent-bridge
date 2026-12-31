@@ -69,40 +69,44 @@ class RoutingTests(RoleTestCase):
         error.connect_retry, error.connect_failed_at = True, time.time()
         with patch.object(self.provider, 'generate', side_effect=error):
             run = self.begin()
-        self.assertEqual(run['profile_id'], self.profile['profile_id'])
-        self.assertAlmostEqual(run['openai_retry_until'] - error.connect_failed_at, 11)
-        return run, backup
+        self.assertEqual(run['profile_id'],backup['profile_id'])
+        self.assertNotIn('openai_retry_until',run)
+        return run,backup
 
-    def test_primary_connect_retry_uses_one_slot_and_creates_one_delivery(self):
-        run, _ = self.start_connect_retry()
+    def test_connection_failure_uses_explicit_backup_before_repeat(self):
+        run, backup = self.start_connect_retry()
         run = self.step(run)
-        self.assertEqual((run['status'], run['attempt_count'], run['retry_count']), ('completed', 2, 1))
-        self.assertEqual([a['profile_id'] for a in run['profile_attempts']], [self.profile['profile_id']]*2)
+        self.assertEqual((run['status'], run['attempt_count'], run['retry_count']), ('completed', 2, 0))
+        self.assertEqual([a['profile_id'] for a in run['profile_attempts']], [self.profile['profile_id'],backup['profile_id']])
         self.assertEqual(len(self.sql('SELECT * FROM deliveries')), 1)
 
-    def test_failed_preferred_retry_moves_to_unused_backup(self):
+    def test_failed_backup_can_retry_preferred(self):
         run, backup = self.start_connect_retry()
         with patch.object(self.provider, 'generate', side_effect=self.failure()):
             run = self.step(run)
-        self.assertEqual(run['profile_id'], backup['profile_id'])
+        self.assertEqual(run['profile_id'], self.profile['profile_id'])
         run = self.step(run)
         self.assertEqual((run['status'], run['attempt_count'], run['retry_count']), ('completed', 3, 1))
         self.assertEqual(len(self.sql('SELECT * FROM deliveries')), 1)
 
-    def test_expired_primary_retry_moves_to_backup_without_http_or_budget_charge(self):
-        run, backup = self.start_connect_retry()
-        self.sql("UPDATE ai_runs SET payload=json_set(payload,'$.openai_retry_until',1) WHERE run_id=?", (run['run_id'],))
-        with patch.object(self.provider, 'generate') as generate:
-            run = self.step(run)
-        generate.assert_not_called()
-        self.assertEqual((run['profile_id'], run['attempt_count'], run['retry_count']), (backup['profile_id'], 1, 0))
-        self.assertEqual(self.step(run)['status'], 'completed')
+    def test_no_connection_retry_against_unselected_backup(self):
+        self.configured()
+        b=self.create_api(name='not selected')
+        self.route(text=[self.profile['profile_id']])
+        self.update(self.preferences()['revision'], ai_max_retries=0)
+        self.delta()
+        with patch.object(self.provider,'generate',side_effect=self.failure()) as generate:
+            run=self.begin()
+        self.assertEqual(run['status'],'failed')
+        self.assertEqual(generate.call_count,1)
+        self.assertNotEqual(run['profile_id'],b['profile_id'])
 
     def test_fallback_wraps_and_next_batch_starts_at_explicit_profile(self):
         self.configured()
         b = self.create_api(name='B', provider='anthropic', protocol='anthropic_messages', base_url='https://example.test')
         c = self.create_api(name='C', provider='gemini', protocol='gemini_generate_content', base_url='https://example.test')
-        self.update(self.preferences()['revision'], api_profile_id=b['profile_id'], ai_max_retries=0)
+        self.route(text=[b['profile_id'],c['profile_id'],self.profile['profile_id']])
+        self.update(self.preferences()['revision'], ai_max_retries=0)
         self.delta()
         original = self.provider.generate
         seen, envelopes = [], []
@@ -120,7 +124,7 @@ class RoutingTests(RoleTestCase):
         self.assertEqual(seen, [b['profile_id'], c['profile_id'], self.profile['profile_id']])
         self.assertEqual(envelopes[0], envelopes[1]); self.assertEqual(envelopes[1], envelopes[2])
         self.assertEqual((run['status'], run['attempt_count'], run['retry_count']), ('completed', 3, 0))
-        self.assertEqual(self.preferences()['api_profile_id'], b['profile_id'])
+        self.assertIsNone(self.preferences()['api_profile_id'])
         self.assertEqual(self.preferences()['effective']['active_api_profile_id'], b['profile_id'])
         self.assertEqual(self.preferences()['memory_revision'], 1)
         self.assertEqual(len(self.sql('SELECT * FROM deliveries')), 1)
@@ -131,7 +135,7 @@ class RoutingTests(RoleTestCase):
         self.assertEqual((second['status'], second['attempt_count']), ('completed', 1))
         generate.assert_called_once()
         self.assertEqual(generate.call_args.args[0]['profile_id'], b['profile_id'])
-        self.update(self.preferences(1)['revision'], index=1, ai_enabled=True, api_profile_id=b['profile_id'])
+        self.update(self.preferences(1)['revision'], index=1, ai_enabled=True)
         self.delta(1, account=1)
         self.assertEqual(self.begin(account=1)['profile_id'], b['profile_id'])
 
@@ -192,7 +196,8 @@ class RoutingTests(RoleTestCase):
         with patch.object(self.provider, 'generate', side_effect=self.failure()):
             run = self.begin()
         self.assertEqual(run['profile_id'], b['profile_id'])
-        self.assertEqual((run['status'], run['attempt_count']), ('failed', 1))
+        self.assertEqual((run['status'], run['attempt_count']), ('queued', 1))
+        self.assertEqual(self.step(run)['status'],'completed')
 
     def test_empty_private_reply_switches_without_consuming_messages(self):
         self.configured(); b = self.create_api(name='B')
@@ -294,14 +299,14 @@ class RoutingTests(RoleTestCase):
             self.assertEqual(current['profile_attempts'][0]['status'], 'interrupted')
             self.assertEqual(restored.ai_retry_candidates(), [])
 
-    def test_unused_candidate_deleted_during_call_is_skipped(self):
+    def test_configured_backup_cannot_be_deleted_during_call(self):
         self.configured(); b = self.create_api(name='B'); c = self.create_api(name='C'); self.delta()
         def fail(*args):
-            self.store.delete_api_profile(b['profile_id'], b['revision'])
+            with self.assertRaises(ConversationError): self.store.delete_api_profile(b['profile_id'], b['revision'])
             raise self.failure()
         with patch.object(self.provider, 'generate', side_effect=fail):
             run = self.begin()
-        self.assertEqual(run['profile_id'], c['profile_id'])
+        self.assertEqual(run['profile_id'], b['profile_id'])
         self.assertEqual(self.step(run)['status'], 'completed')
 
     def test_candidate_becoming_unverified_while_queued_is_not_called(self):
@@ -341,7 +346,7 @@ class RoutingTests(RoleTestCase):
         self.configured(); b = self.create_api(name='B'); self.delta()
         with patch.object(self.provider, 'generate', side_effect=self.failure()):
             run = self.begin()
-        self.update(self.preferences()['revision'], api_profile_id=b['profile_id'])
+        self.route(text=[b['profile_id']])
         with patch.object(self.provider, 'generate') as generate:
             final = self.step(run)
         generate.assert_not_called()

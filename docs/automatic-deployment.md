@@ -1,16 +1,24 @@
 # 自动生产部署
 
-main 的 PR 合并和直接推送都触发测试、构建；只有全部通过的同一个提交可以部署。PR 不访问生产凭据。工作流可手动重新执行当前 main，生产部署串行且不会中断正在进行的切换，过期提交跳过。
+推送 main 和拉取请求均通过 production.yml 执行校验，没有生产部署步骤。部署只使用人工发布、标为 Latest 且有校验记录的正式主程序包。普通便携版由用户确认升级。
+
+## 发布主程序与插件
+
+1. 在 main 运行 **Prepare GitHub Release**，输入未使用的正式版本号和中文说明。工作流固定触发提交，运行测试、构建 Windows ZIP，校验清单与回下载的草稿附件，另存三份文件的 SHA-256 到 Actions 制品 `approved-vX.Y.Z`。保留期 90 天。不要手工替换附件。
+2. 核对版本、目标提交、兼容性、更新说明和验收结果，再手动将草稿发布为 Latest 正式版。**Deploy approved Windows release** 核对标签指向、成功的发布工作流、验收记录和公开下载内容。即便 main 后续有更新，也按已验收的标签提交部署。缺件、被替换、预发布、过期验收记录或非 Latest 均不能部署。
+3. 首次部署失败后先检查状态、回退记录和原因。需要重试时从 main 手动运行部署工作流，输入原标签。流程复用原包。故障修复涉及代码变化时使用新版本。
+4. Vidu 使用 **Vidu recognition plugin** 工作流，输入独立版本号，核对 `vidu-vX.Y.Z` 草稿中的 JSON 清单和 ZIP 后手动发布。不要设置为 Latest。插件标签不会触发主程序部署。插件接口版本为 1，兼容时由用户决定是否更新。已安装插件不兼容时，优先恢复兼容的缓存版本，否则取兼容发行包自检后切换。无插件时不自动安装。
+
 
 ## 首次接入
 
 固定安装目录为 `C:\Apps\WeChatAgentBridge`，其中 `releases/<commit>` 存放不可变程序包，`data` 保存原有私人数据，`controller` 保存独立部署控制器及 Python 运行时，`inbox`、`status`、`backups` 分别保存上传、发布状态和冷备份。普通 ZIP 用户仍使用包内 data。
 
-1. 在 GitHub 创建 production Environment，仅允许 main，无人工审批。配置 `DEPLOY_HOST`、`DEPLOY_USER`、`DEPLOY_PORT`、`DEPLOY_SSH_KEY` 和 `DEPLOY_KNOWN_HOSTS` Secrets。使用专用 SSH 密钥，主机公钥必须从已验证的服务器取得；私钥不入库、不打印。仓库变量 `AUTO_DEPLOY_ENABLED` 初始为 `false`。
-2. 在固定目录放置 `installation.json`（`{"version":1,"repository":"fichil/wechat-agent-bridge"}`）、`controller/deploy.py` 及已验证便携包的 `controller/runtime`，复制 deploy 目录中的三个运行脚本及安装脚本。管理员只通过已有 SSH 传输这些文件。服务器在停机前再次核对 main 提交，跳过过期请求。
+1. 在 GitHub 创建 production Environment，允许正式版标签 v* 和手动重试使用的 main。配置 `DEPLOY_HOST`、`DEPLOY_USER`、`DEPLOY_PORT`、`DEPLOY_SSH_KEY` 和 `DEPLOY_KNOWN_HOSTS` Secrets。主机公钥从受信任的服务器取得。专用 SSH 私钥不入库、不打印。
+2. 在固定目录放置 `installation.json`（`{"version":1,"repository":"fichil/wechat-agent-bridge"}`）、`controller/deploy.py` 及已验证便携包的 `controller/runtime`，复制 deploy 目录中的三个运行脚本及安装脚本。管理员只通过已有 SSH 传输这些文件。服务器在停机前再次核对 Latest 标签、目标提交与 ZIP 摘要，跳过过期请求。
 3. 以微信所属 Windows 用户注册任务：`install-tasks.ps1 -InstallRoot C:\Apps\WeChatAgentBridge -UserName <微信用户>`。运行、部署、控制台三个任务均使用 InteractiveToken，不保存登录密码，不安装自动登录；运行任务持续托管 supervisor，部署任务独立执行切换，`WeChatBridge-Console` 独立托管托盘控制台。
 4. 执行 `controller/runtime/python.exe controller/deploy.py bootstrap --root C:\Apps\WeChatAgentBridge --source <原便携包目录>`。命令提交首次接入请求，由桌面部署任务验证原包、正常关闭旧启动器并停止后台、校验复制数据，再通过独立运行任务启动原版本。原目录保持为恢复副本。迁移不得使用导入功能替代同机接入，以免撤销会话或丢弃队列。
-5. 对 main 手动触发一次工作流并选择 deploy，验证候选程序、实际会话与数据，再将仓库变量 `AUTO_DEPLOY_ENABLED` 设为 `true`。后续 main 更新自动发布。
+5. 在隔离的运行机验证新旧版本对当前数据库、手动暂停和发送队列的兼容性。确认 GitHub Environment 允许正式版标签，检查生产凭据，再按上面的草稿流程发布。旧的 AUTO_DEPLOY_ENABLED 变量不再参与判断。
 
 登录用户退出时计划任务无法运行；请求保持排队，用户下次登录后处理。微信需已安装并登录。不要将后台或部署控制器作为 OpenSSH 的常驻子进程启动。
 
@@ -24,7 +32,7 @@ CI 上传程序包后，先核对同一提交清单中的部署控制器 SHA-256
 
 包经过 SHA-256、提交、文件白名单和逐文件校验后才切换。部署前检查空间、现有程序漂移和数据库。schema 9→10 使用两阶段发布：先部署仍创建 v9、但支持读取 v10 的兼容版本，随后才允许功能版本升级。包清单通过 `database_compatible_schemas` 声明可读取的输入版本，通过 `database_output_schemas` 声明启动后的允许版本；缺少声明的旧包只能读取其原始 schema。部署器在停机前验证上一版可读取候选目标 schema，失败不停止当前服务。回退保留最新数据库，不向不兼容旧版降级。
 
-后台通过原正常停止入口退出，等待预算 34 分钟；不强杀微信或在途发送。HTTP/WebSocket 请求的退出等待上限为 15 秒，随后才进入应用生命周期的业务收尾；此上限不缩短 AI 和发送工作线程的正常收尾时间。停机后复制运行数据，校验两套 SQLite 与文件哈希。固定安装模式将 `data/migration-backups`、`data/maintenance-backups` 作为独立历史档案保存，发布备份引用这些档案，不再重复复制；其他 data 文件仍完整备份，空间预检采用相同范围。便携版备份仍复制整个 data。新版本先受 `deployment-hold.json` 阻挡，不启动同步、模型或发送调度；确认进程身份、健康接口、静态登录页、匿名业务接口 401 及数据库后删除阻挡，后台自动启动业务和就绪检查。
+带 agent_protocol 的版本先停止接收新任务并等待 AI、合成和微信发送子进程退出。超时取消切换，回退时记录 last-rollback.json。后台通过原正常停止入口退出，等待预算 34 分钟；不强杀微信或在途发送。HTTP/WebSocket 请求的退出等待上限为 15 秒，随后才进入应用生命周期的业务收尾；此上限不缩短 AI 和发送工作线程的正常收尾时间。停机后复制运行数据，校验两套 SQLite 与文件哈希。固定安装模式将 `data/migration-backups`、`data/maintenance-backups` 作为独立历史档案保存，发布备份引用这些档案，不再重复复制；其他 data 文件仍完整备份，空间预检采用相同范围。便携版备份仍复制整个 data。新版本先受 `deployment-hold.json` 阻挡，不启动同步、模型或发送调度；确认进程身份、健康接口、静态登录页、匿名业务接口 401 及数据库后删除阻挡，后台自动启动业务和就绪检查。
 
 角色卡演进的 v11→v12 同样使用两阶段发布：先安装仍创建 v11、支持读取 v12 的兼容版，并由它更新独立部署控制器；确认上线后才发布升级到 v12 的功能版。兼容包声明输入 v9–v12、输出 v11/v12，功能包声明输出 v12。兼容版保留角色卡派生关系及绑定，在模型请求中强制关闭改卡权限，兼容新版三个字符串的响应和已有请求快照；普通聊天、记忆及发送队列继续使用当前数据。回退不得用升级前数据库覆盖新聊天或发送结果。
 

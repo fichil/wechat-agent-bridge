@@ -1,0 +1,35 @@
+name: Vidu recognition plugin
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Vidu 版本号 X.Y.Z
+        type: string
+        required: true
+permissions:
+  contents: write
+jobs:
+  draft:
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: '3.12'
+      - name: Verify offline and create plugin draft
+        env:
+          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ($env:VERSION -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid version' }
+          python -m pip install -r backend/requirements.lock.txt
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -B -m unittest discover -s backend/tests -p 'test_vidu*.py'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python -B tools/package_vidu.py $env:VERSION "$env:RUNNER_TEMP/plugin"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $tag="vidu-v$env:VERSION"
+          gh release create $tag --target $env:GITHUB_SHA --draft --latest=false --title "Vidu $env:VERSION" --notes "独立画面识别插件。发布时请保留主程序的 Latest 标记。" "$env:RUNNER_TEMP/plugin/$tag.zip" "$env:RUNNER_TEMP/plugin/$tag.json"

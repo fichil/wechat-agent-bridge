@@ -4,28 +4,35 @@
 
 [下载 Windows x64 正式版](https://github.com/fichil/wechat-agent-bridge/releases/latest) · [安装与升级](docs/portable-windows.md) · [源码开发](docs/development.md)
 
-[Vidu S3 统一适配器](docs/vidu-adapter.md)通过自定义 Agent 接入文字与图片理解，可与独立语音服务及备用模型配合使用。适配器需要单独安装。
+[新版工作台与配置](docs/agent-workbench.md) · [主程序与 Vidu 独立发布](docs/automatic-deployment.md)
+
+以下为 main 分支功能。已发布安装包请以对应版本的说明为准。
 
 ## 当前功能
 
 - **会话工作台**：管理多个微信账号，查看私聊、群聊和本地归档；微信离线后仍可查询已保存的历史。
 - **自动回复**：按会话开启，支持私聊新消息、群聊精确 @ 和累计消息触发；连续消息合并处理，历史补录只更新记忆。
 - **角色与记忆**：编辑、导入和导出 Character Card V2 角色卡，按会话保存记忆；角色可随对话演进，并保留原始卡片。
-- **多模型接入**：支持 OpenAI、Anthropic、Gemini、Grok、DeepSeek 及自定义服务；可配置全局默认、会话专用 API 和失败后的备用切换。
+- **全局 Agent** 支持按服务启停、多选能力、单独排序。文字首选 Codex CLI，图片和视频画面首选 Vidu 插件，语音识别和语音合成分别首选阿里云百炼。
+- **运行总览** 集中查看异常和媒体识别进度。手动暂停后，可选择仅更新记忆、合并补充回复或忽略。微信发送结果未知时保留待核对记录。
 - **多媒体回复**：文字、图片、原生表情和语音按顺序发送；支持自定义表情库、角色音色与说话风格，以及独立的百炼语音服务。
 - **运行管理**：查看 AI 调用与发送日志，配置离线邮件提醒；提供托盘启动器、数据备份迁移和确认后的程序内升级。
 
 ## 界面预览
 
-实际运行的表情库界面，展示内置表情、搜索和上传入口。
+运行总览使用模拟数据展示异常处理和视频识别进度。
+
+![运行总览，区分各段视频的画面、对白与发送状态](docs/images/workbench.png)
+
+表情库支持搜索和上传。
 
 ![内置表情库，支持按名称和使用场景查找](docs/images/stickers.jpg)
 
 ## 快速开始
 
-1. 下载正式版 ZIP，完整解压到可写目录，打开 `WeChatAgentBridge.exe`。便携包无需另装 Python 或 Node.js。
+1. 下载正式版 ZIP，完整解压到可写目录，打开 `WeChatAgentBridge.exe`。主程序自带 Python。Codex CLI、Vidu 插件和视频用的 FFmpeg 需另行准备。
 2. 在同一 Windows 用户的桌面会话登录微信，设置后台管理员账号，启动后台。本机或 SSH 私人访问使用 `http://127.0.0.1:18765`；公网 HTTPS 按安装文档配置。
-3. 登录工作台，配置并测试 Agent API，创建或导入角色卡，再为需要的会话开启自动回复。
+3. 登录工作台，按照[配置指南](docs/agent-workbench.md)检查 Codex CLI 登录、Vidu 插件及百炼设置，创建或导入角色卡，再为需要的会话开启自动回复。
 
 已有数据请先阅读 [升级与备份步骤](docs/portable-windows.md#升级备份与排错)，不要直接覆盖运行中的程序或 `data` 目录。
 

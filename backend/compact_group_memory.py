@@ -39,11 +39,12 @@ def compact_disabled_group(db, aid, cid, *, provider=None, reveal=secret_protect
         marker = 'group-memory-maintenance:' + aid + ':' + cid + ':' + str(prefs['memory_revision'])
         if db.execute('SELECT 1 FROM metadata WHERE key=?', (marker,)).fetchone():
             raise ValueError('This memory revision already has a maintenance attempt; inspect its record before any further action')
-        profile_id = prefs['api_profile_id'] or db.execute('SELECT api_profile_id FROM ai_defaults').fetchone()[0]
-        profile = dict(db.execute('SELECT * FROM api_profiles WHERE profile_id=?', (profile_id,)).fetchone())
-        encrypted_key = bytes(profile.pop('secret'))
-        verification = json.loads(db.execute('SELECT payload FROM api_verifications WHERE profile_id=? AND revision=?', (profile_id, profile['revision'])).fetchone()[0])
-        if verification['status'] != 'passed': raise ValueError('Verified profile required')
+        from backend.app.storage import Store
+        reader=Store.__new__(Store)
+        reader.db=db
+        candidates=reader._routing_profiles(prefs)
+        if not candidates: raise ValueError('Verified profile required')
+        credentials=[(p,reader._credential(p['profile_id'])) for p in candidates]
         record = dict(status='started', task_id=identity, account_id=aid, conversation_id=cid,
                       memory_revision=prefs['memory_revision'], original_memory=prefs['memory'],
                       started_at=datetime.now(timezone.utc).isoformat())
@@ -59,7 +60,12 @@ def compact_disabled_group(db, aid, cid, *, provider=None, reveal=secret_protect
                             reply_target_ids=[], trigger_messages=[])
             with log_context(logs, account_id=aid, conversation_id=cid, task_id=identity,
                              operation='memory_compaction', trigger='manual', http_attempt_count=1):
-                result = (provider or Provider()).generate(profile, reveal(encrypted_key), envelope, verification['output_mode'])
+                for index,(profile, encrypted_key) in enumerate(credentials):
+                    try:
+                        result = (provider or Provider()).generate(profile, reveal(encrypted_key) if encrypted_key else '', envelope, profile['verification']['output_mode'])
+                        break
+                    except Exception:
+                        if index+1==len(credentials): raise
             memory = result['memory']
             if not memory.strip() or len(memory) > MEMORY_LIMIT or result['reply'].strip() or result.get('role_card_update', '').strip():
                 raise ValueError('Compaction did not obey the memory-only contract')

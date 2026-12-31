@@ -51,9 +51,9 @@ def check():
     major, minor, *_ = map(int, version.lstrip("v").split("."))
     if not ((major == 22 and minor >= 12) or major >= 24):
         raise RuntimeError("Node.js 22.12+ or 24+ is required")
-    vite = ROOT / "frontend/node_modules/vite/bin/vite.js"
+    vite = ROOT / "apps/web/node_modules/vite/bin/vite.js"
     if not vite.is_file():
-        raise RuntimeError("Frontend dependencies missing; run npm ci in frontend")
+        raise RuntimeError("Frontend dependencies missing; run npm ci in apps/web")
     for port in (8765, 5173):
         with socket.socket() as sock:
             sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
@@ -93,7 +93,7 @@ def main():
     job = WindowsJob()
     commands = [
         ("backend", ROOT, [sys.executable, "-B", str(ROOT / "scripts/serve_backend.py"), "--stop-file", str(stop_file)]),
-        ("frontend", ROOT / "frontend", [node, str(vite), "--host", "127.0.0.1", "--port", "5173", "--strictPort"]),
+        ("frontend", ROOT / "apps/web", [node, str(vite), "--host", "127.0.0.1", "--port", "5173", "--strictPort"]),
     ]
     try:
         for name, cwd, command in commands:

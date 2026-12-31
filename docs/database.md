@@ -1,5 +1,7 @@
 # 数据库设计与恢复
 
+> 新版全局 Agent、旧会话迁移、Codex CLI、FFmpeg 与 Vidu 插件详见[工作台指南](agent-workbench.md)。
+
 ## v13 原生语音回复
 
 当前版本为 v13。升级前用 SQLite backup API 保存 `migration-backups/before-v13-<UUID>.sqlite3`。v12→v13 在单一事务内增加 `speech_profiles`、`reply_audio`、`voice_preparations`，重建发送队列的媒体类型约束并增加 `audio_id` 外键，保留原行、索引和触发器；失败回滚并恢复外键检查。
@@ -14,7 +16,7 @@ v9→v10 仅新增表及带默认值的列：`conversation_preferences.ai_max_re
 
 AI 任务的 JSON 持久化 `attempt_count`、`max_retries`、`next_retry_at` 与最后错误；任务仍使用 `queued/running` 的单会话唯一约束。请求发出前登记尝试数，等待期间释放执行器；重启恢复剩余预算。固定请求快照包含必要的消息和规范化图片，不含 API 密钥；结束或取消后清理。旧版本已经失败或暂停的任务不自动恢复。配置、记忆、身份或 AI 开关变化会阻止旧结果应用，成功记忆与发送队列只提交一次。
 
-新任务从会话指定或全局默认的 API 开始，忽略旧版 `metadata` 中的 `ai_agent_route:<account_id>:<conversation_id>`，升级无需迁移数据。`ai_runs.payload` 保存本次任务的候选列表、已尝试集合、各 Agent 重试条件、额外重试计数及调用记录。切换 Agent 时仅更新 `ai_request_snapshots` 中的 profile，消息快照不变，密钥按该 Agent 从加密配置读取。配置冲突分别校验首选绑定及实际执行配置，避免将自动切换判为用户修改。中断请求已消耗的预算不会因重启重置；旧任务缺少新增字段时沿用旧重试逻辑。
+全局路由保存在 metadata 的 agents:policy:v1，旧会话 API 字段清空。agent_media 按消息、能力和内容指纹复用识别结果。agent_pauses 和 agent_arrivals 保存暂停、范围和恢复决定。ai_runs.payload 记录每轮候选、调用、重试预算及识别步骤。
 
 通知配置的授权码使用 Windows DPAPI，接口只返回是否保存及能否解密。监测以首次在线建立基线；持续异常 60 秒创建唯一事件，`offline/unknown` 切换不重新计时。恢复、删除、关闭通知会取消未提交邮件。SMTP 临时失败按 1、5、15 分钟补试；DATA 阶段断线及重启中断标为结果不确定，不自动重发。跨机器导入禁用通知、清理监测基线并隔离旧队列，避免复用源机器的告警。
 

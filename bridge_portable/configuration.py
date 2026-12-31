@@ -131,8 +131,8 @@ def import_configuration(archive, data):
                                          (profile_map[row['profile_id']],*(row[k] for k in API_FIELDS),b'',timestamp,timestamp))
                         store.db.execute('INSERT INTO speech_profiles VALUES(?,?,?)', (profile_map[row['profile_id']],row.get('speech_protocol','auto'),row.get('speech_model','')))
                     # Existing target defaults and all account/conversation choices remain intact.
-                    store.db.execute('UPDATE ai_defaults SET role_card_code=COALESCE(role_card_code,?),api_profile_id=COALESCE(api_profile_id,?),revision=revision+1 WHERE singleton=1',
-                                     (value['defaults']['role_card_code'],profile_map.get(value['defaults']['api_profile_id'])))
+                    store.db.execute('UPDATE ai_defaults SET role_card_code=COALESCE(role_card_code,?),api_profile_id=NULL,revision=revision+1 WHERE singleton=1',
+                                     (value['defaults']['role_card_code'],))
             store.call(install)
         validate_db(staged,'bridge.sqlite3')
         backup = data/'migration-backups'/('before-config-import-'+uuid4().hex)

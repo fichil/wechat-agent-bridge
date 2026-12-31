@@ -44,6 +44,43 @@ class DeploymentTests(unittest.TestCase):
         with closing(sqlite3.connect(self.root / 'data/bridge.sqlite3')) as db, db:
             return [r[0] for r in db.execute('SELECT value FROM evidence')]
 
+    def test_release_tag_and_digest_gate_runs_before_stop(self):
+        import io
+        write(self.root/'installation.json',dict(version=1,repository='example/project'))
+        candidate=self.stage/'portable-manifest.json'
+        write(candidate,{**read(candidate),'version':'1.2.3'})
+        with zipfile.ZipFile(self.archive,'w') as bundle:
+            for child in self.stage.iterdir():
+                bundle.write(child,'package/'+child.name)
+        self.request['sha256']=digest(self.archive)
+        def response(obj):
+            return io.BytesIO(json.dumps(obj).encode())
+        def published(sha):
+            return response(dict(tag_name='v1.2.3',assets=[dict(name='WeChatAgentBridge-1.2.3-windows-x64.zip',
+                                  state='uploaded',digest='sha256:'+sha)]))
+        with patch('bridge_portable.deploy.http_opener') as client, patch('bridge_portable.deploy.stop') as stop, patch('bridge_portable.deploy.start_task'), patch('bridge_portable.deploy.wait_healthy'):
+            client.return_value.open.side_effect=[published('bad'),published(self.request['sha256']),
+                    response(dict(sha=self.old)),published(self.request['sha256']),response(dict(sha=self.new))]
+            for _ in range(2):
+                self.assertEqual(self.manager.apply(self.request)['stage'],'superseded')
+                stop.assert_not_called()
+            self.assertEqual(self.manager.apply(self.request)['stage'],'succeeded')
+            stop.assert_called_once()
+            self.assertEqual(read(self.root/'current.json')['commit'],self.new)
+
+    def test_managed_drain_failure_keeps_current_service(self):
+        manifest = self.root/'releases'/self.old/'portable-manifest.json'
+        write(manifest,{**read(manifest),'agent_protocol':1})
+        def timeout(data,release,task):
+            write(data/'update-drain.json',dict(task_id=task))
+            raise ValueError('drain timeout')
+        with patch('bridge_portable.deploy.stop') as stop, patch('bridge_portable.deploy.drain',side_effect=timeout) as wait:
+            self.assertEqual(self.manager.apply(self.request)['stage'],'failed')
+            wait.assert_called_once()
+            stop.assert_not_called()
+        self.assertFalse((self.root/'data/update-drain.json').exists())
+        self.assertEqual(read(self.root/'current.json')['commit'],self.old)
+
     def test_success_pauses_candidate_before_activation_and_is_idempotent(self):
         states = []
         def healthy(root, commit, *, active, **kwargs):

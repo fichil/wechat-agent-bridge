@@ -183,7 +183,10 @@ class MessageReader:
         items.sort(key=lambda item: item["_key"])
         return items, more
 
-    def image(self, request, deadline):
+    def media(self, request, deadline):
+        return self.image(request, deadline, media=True)
+
+    def image(self, request, deadline, *, media=False):
         from .images import read_image
         from .stickers import read_sticker
         self.session.bind(deadline)
@@ -198,9 +201,14 @@ class MessageReader:
             safe = ",".join(f"CASE WHEN length(m.{c})<={MAX_CONTENT} THEN m.{c} ELSE NULL END AS {c}" for c in ("message_content", "compress_content", "packed_info_data"))
             row = db.execute(f'SELECT m.local_type,{safe},m.create_time,m.server_id,n.user_name AS sender_username '
                              f'FROM "{table}" m LEFT JOIN Name2Id n ON m.real_sender_id=n.rowid WHERE m.local_id=?', (reference["local_id"],)).fetchone()
-            if not row or str(row["server_id"]) != reference["server_id"] or row["local_type"] & 0xffffffff not in (3, 47, 11000):
+            if not row or str(row["server_id"]) != reference["server_id"] or row["local_type"] & 0xffffffff not in ((34, 43) if media else (3, 47, 11000)):
                 raise ProbeError("message_not_found")
             row = dict(row)
+        if media:
+            from .local_media import read_local
+            result = read_local(self.session.directory, request["source_id"], row)
+            self.session.bind(deadline)
+            return result
         # Release the message snapshot before the optional emoticon lookup/network wait.
         from wechat_compatibility import require_profile
         require_profile(self.session.instance, 'images' if row['local_type'] & 0xffffffff == 3 else 'stickers')

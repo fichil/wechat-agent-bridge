@@ -142,6 +142,7 @@ class VoiceStyleCardTests(RoleTestCase):
 
 
 class VoiceReplyTests(RoleTestCase):
+    http_speech = True
     configured = media.ReplyMediaStoreTests.configured
     delta = media.ReplyMediaStoreTests.delta
     start = media.ReplyMediaStoreTests.start
@@ -338,6 +339,7 @@ class VoiceReplyTests(RoleTestCase):
     def test_fallback_chat_profile_supplies_its_own_key_model_and_role_voice(self):
         self.prepare()
         backup=self.create_api(name='备用',api_key='backup-only-key',speech_model='backup-speech')
+        self.route(tts=[backup['profile_id']])
         role=self.store.role_card(self.preferences()['effective']['role_card_code'])
         role['card']['data']['extensions']['wechat_agent_bridge']={'voices':{self.profile['profile_id']:'alloy',backup['profile_id']:'nova'},'voice_instructions':{self.profile['profile_id']:'主配置风格',backup['profile_id']:'备用配置风格'}}
         self.store.save_role_card(role['card'],role['card_code'],role['revision'])
