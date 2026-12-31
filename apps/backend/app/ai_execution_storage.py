@@ -189,6 +189,22 @@ class AiExecutionStoreMixin:
     def _ai_vision(self, aid, cid):
         return bool(self._ordered("image") or self._ordered("video"))
 
+    def _reopen_unread_sticker(self, aid, cid, mid):
+        """Revisit only a private placeholder when its bytes arrive. Never recreate a reply trigger."""
+        row = self.db.execute("""
+            SELECT json_extract(r.payload, ?) AS step
+            FROM ai_message_state s
+            JOIN messages m USING(message_id)
+            JOIN ai_runs r ON r.run_id=s.run_id
+            JOIN ai_sessions a ON a.account_id=m.account_id AND a.conversation_id=m.conversation_id
+            JOIN media_cache c ON c.cache_key='image:'||m.message_id AND c.account_id=m.account_id
+            WHERE s.message_id=? AND m.account_id=? AND m.conversation_id=?
+              AND s.status='memorized' AND s.media_digest IS NULL AND s.fingerprint!='ignored'
+              AND json_extract(m.payload,'$.type')='sticker' AND json_extract(r.payload,'$.epoch')=a.epoch
+        """, (f'$.media_steps."{mid}/图片"', mid, aid, cid)).fetchone()
+        if row and row["step"] == "未读取" and not self._is_group(aid, cid) and self._ordered("image"):
+            self.db.execute("UPDATE ai_message_state SET status='pending',memorized_at=NULL WHERE message_id=?", (mid,))
+
     def _ai_item(self, row, vision, include_media=False, *, state=_UNLOADED, media=_UNLOADED, group=None, triggered=None):
         """Return the input and its coverage. Unavailable inputs have no AI state."""
         message = json.loads(row["payload"])
@@ -738,6 +754,10 @@ class AiExecutionStoreMixin:
                 self.db.execute("UPDATE ai_message_state SET status=?,memorized_at=? WHERE run_id=? AND status='processing'", ("memorized" if success else "pending" if run["status"] == "cancelled" else "failed", stamp() if success else None, rid))
                 if success:
                     self._delivery_reopen_pending(aid,cid)
+                    # The cache write can race with text generation while the placeholder is still processing.
+                    for key, step in run.get("media_steps", {}).items():
+                        if step == "未读取" and key.endswith("/图片"):
+                            self._reopen_unread_sticker(aid, cid, key.removesuffix("/图片"))
                 self.db.execute("UPDATE ai_sessions SET paused=?,auto_pending=CASE WHEN ? THEN auto_pending ELSE 0 END WHERE account_id=? AND conversation_id=?", (int(run["status"] in ("failed", "conflicted")), int(success), aid, cid))
                 mids = [r[0] for r in self.db.execute("SELECT message_id FROM ai_run_messages WHERE run_id=?", (rid,))]
                 event = self._ai_touch(aid, cid, mids)
@@ -757,5 +777,17 @@ class AiExecutionStoreMixin:
                     "SELECT 1 FROM messages WHERE message_id=? AND json_extract(payload,'$.type')!='video'",(mid,)).fetchone() and not self.db.execute(
                     'SELECT 1 FROM media_cache WHERE cache_key=?', ('image:' + mid,)).fetchone()]
             exclusion = " AND m.message_id NOT IN ("+",".join("?" for _ in exclude)+")" if exclude else ""
-            return [r[0] for r in self.db.execute("SELECT m.message_id FROM messages m LEFT JOIN media_cache c ON c.cache_key='image:'||m.message_id WHERE m.account_id=? AND m.conversation_id=? AND json_extract(m.payload,'$.type') IN ('image','sticker') AND c.cache_key IS NULL AND NOT EXISTS(SELECT 1 FROM ai_message_state s WHERE s.message_id=m.message_id AND s.status='memorized') "+exclusion+" ORDER BY m.sort_key LIMIT 4", (aid, cid, *exclude))]
+            # A live sticker has a short recognition window. Fetch it before older uncached history.
+            sql = """
+                SELECT m.message_id FROM messages m
+                LEFT JOIN media_cache c ON c.cache_key='image:'||m.message_id
+                WHERE m.account_id=? AND m.conversation_id=?
+                  AND json_extract(m.payload,'$.type') IN ('image','sticker') AND c.cache_key IS NULL
+                  AND NOT EXISTS(SELECT 1 FROM ai_message_state s WHERE s.message_id=m.message_id AND s.status='memorized')
+            """ + exclusion + """
+                ORDER BY EXISTS(SELECT 1 FROM reply_triggers t
+                                WHERE t.message_id=m.message_id AND t.consumed_run_id IS NULL) DESC,
+                         m.sort_key, m.message_id LIMIT 4
+            """
+            return [r[0] for r in self.db.execute(sql, (aid, cid, *exclude))]
         return self.call(query)

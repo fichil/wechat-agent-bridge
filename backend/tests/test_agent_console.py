@@ -1,8 +1,12 @@
 """Offline, no WeChat transport, vendor connections or CLI requests."""
 
+import base64
+import io
 import json
+from threading import Event
 from unittest.mock import patch
 from uuid import uuid4
+from PIL import Image
 from test_roles import RoleTestCase
 import test_delivery as delivery
 from backend.app.conversations import ConversationError
@@ -51,6 +55,93 @@ class AgentConsoleTests(RoleTestCase):
         self.assertEqual(activity["profile"], "Codex CLI")
         self.assertEqual(self.route(text=["codex-cli"] * 2).status_code, 422)
         self.assertEqual(self.route(asr=["vidu"]).status_code, 422)
+
+    def _private_sticker(self):
+        from test_stickers import picture
+
+        self.delta(type="sticker", content={"description": "表情"})
+        mid = self.store.messages(self.aid, self.cid)["items"][-1]["message_id"]
+        image = dict(status="available", mime_type="image/gif", quality="original",
+                     data_base64=base64.b64encode(picture()).decode())
+        return mid, image
+
+    def test_live_sticker_uses_first_frame_and_does_not_reopen_when_read_during_wait(self):
+        bridge = self.app.state.bridge
+        bridge.discovery.scan()
+        mid, image = self._private_sticker()
+        claim = self.store.claim_ai_run
+        claimed = Event()
+
+        def claim_before_download(*args):
+            snapshot = claim(*args)
+            claimed.set()
+            return snapshot
+
+        def download(*args):
+            self.assertTrue(claimed.wait(3))
+            return image
+
+        with (
+            patch.object(bridge.messages.reader, "message_image", create=True, side_effect=download) as fetch,
+            patch.object(self.store, "claim_ai_run", side_effect=claim_before_download),
+            patch("integrations.vidu_manager.describe", return_value="红色首帧") as describe,
+        ):
+            run = self.execute()
+        fetch.assert_called_once()
+        self.assertEqual(self.store.image(self.aid, self.cid, mid)["data_base64"], image["data_base64"])
+        describe.assert_called_once()
+        with Image.open(io.BytesIO(base64.b64decode(describe.call_args.args[0]))) as frame:
+            self.assertEqual(frame.format, "JPEG")
+            self.assertGreater(frame.getpixel((0, 0))[0], 245)
+        self.assertEqual(self.provider.requests[-1]["messages"][0]["content"]["visual_content"], "红色首帧")
+        self.finish(run)
+        self.store.image(self.aid, self.cid, mid, image)
+        self.assertEqual(self.store.ai_runs(self.aid, self.cid)["pending_count"], 0)
+
+    def test_retry_unread_private_sticker_only_updates_memory_once(self):
+        mid, image = self._private_sticker()
+        with patch.object(self.app.state.ai, "request_images"):
+            first = self.execute()
+        self.assertEqual(first["media_steps"][mid + "/图片"], "未读取")
+        self.finish(first)
+        self.assertEqual(self.store.ai_runs(self.aid, self.cid)["pending_count"], 0)
+        self.store.image(self.aid, self.cid, mid, image)
+        self.assertEqual(self.store.ai_runs(self.aid, self.cid)["pending_count"], 1)
+        with patch("integrations.vidu_manager.describe", return_value="红色表情") as describe:
+            second = self.execute()
+        describe.assert_called_once()
+        self.assertEqual(self.provider.requests[-1]["messages"][0]["content"]["visual_content"], "红色表情")
+        self.assertEqual(second["delivery"]["status"], "not_required")
+        self.assertFalse(second["reply_trigger_ids"])
+        self.store.image(self.aid, self.cid, mid, image)
+        self.assertEqual(self.store.ai_runs(self.aid, self.cid)["pending_count"], 0)
+        self.assertFalse(self.store.delivery_candidates())
+
+    def test_private_sticker_arriving_during_text_generation_is_not_lost(self):
+        mid, image = self._private_sticker()
+        generate = self.provider.generate
+
+        def during_text(*args):
+            self.store.image(self.aid, self.cid, mid, image)
+            return generate(*args)
+
+        with (
+            patch.object(self.app.state.ai, "request_images"),
+            patch.object(self.provider, "generate", side_effect=during_text),
+        ):
+            run = self.execute()
+        self.assertEqual(run["media_steps"][mid + "/图片"], "未读取")
+        self.finish(run)
+        self.assertEqual(self.store.ai_runs(self.aid, self.cid)["pending_count"], 1)
+
+    def test_sticker_retry_cannot_reopen_a_previous_ai_session(self):
+        mid, image = self._private_sticker()
+        with patch.object(self.app.state.ai, "request_images"):
+            self.finish(self.execute())
+        for enabled in (False, True):
+            self.assertEqual(self.update(self.preferences()["revision"], ai_enabled=enabled).status_code, 200)
+        self.store.image(self.aid, self.cid, mid, image)
+        self.assertEqual(self.store.ai_runs(self.aid, self.cid)["pending_count"], 0)
 
     def test_pause_frozen_merge_and_following_message(self):
         self.assertTrue(self.act("pause").json()["paused"])

@@ -750,6 +750,7 @@ class Store(Workbench, AgentPolicy, VoiceServiceStoreMixin, VoiceStoreMixin, Med
                         self.db.execute("DELETE FROM media_cache WHERE cache_key=?", (old[0],))
                         total -= old[1]
                     event = self._changed(aid, ["images"], [cid])
+                    self._reopen_unread_sticker(aid, cid, mid)
                     self.db.execute("UPDATE ai_sessions SET auto_pending=1 WHERE account_id=? AND conversation_id=?", (aid, cid))
                     self.db.execute("UPDATE messages SET change_seq=? WHERE message_id=?", (event["revision"], mid))
                     event["resources"].append("messages")

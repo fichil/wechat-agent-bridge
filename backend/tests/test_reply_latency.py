@@ -63,6 +63,18 @@ class ReplyWakeTests(RoleTestCase):
         self.assertEqual(start.call_count, 6)
         self.assertEqual(len({call.args[0].message_id for call in start.call_args_list}), 6)
 
+    def test_live_sticker_precedes_uncached_history_in_first_fetch_batch(self):
+        self.configured()
+        for index in range(1, 6):
+            self.ingest(index, type="image", content={})
+        self.delta(6, type="sticker", content={"description": "表情"})
+        aid, cid = self.ids[0], self.cids[0]
+        messages = self.store.messages(aid, cid)["items"]
+        first = self.store.ai_missing_images(aid, cid)
+        self.assertEqual(first, [m["message_id"] for m in [messages[-1], *messages[:3]]])
+        self.assertEqual(self.store.ai_missing_images(aid, cid, exclude=first),
+                         [m["message_id"] for m in messages[3:5]])
+
     def test_concurrent_history_cannot_overwrite_live_content(self):
         self.configured(); self.ingest()
         with self.store.source_snapshot(self.ids[0]) as revision:

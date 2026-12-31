@@ -33,7 +33,8 @@ def picture(fmt="GIF"):
 
 
 def row(data, **attrs):
-    fields = dict(md5=hashlib.md5(data).hexdigest(), cdnurl="https://emoji.qpic.cn/original", **attrs)
+    fields = dict(md5=hashlib.md5(data).hexdigest(), cdnurl="https://emoji.qpic.cn/original")
+    fields.update(attrs)
     return dict(local_type=47, message_content='<msg><emoji ' + ' '.join(f'{k}="{v}"' for k, v in fields.items()) + '/></msg>')
 
 
@@ -151,7 +152,9 @@ class DownloadTests(unittest.TestCase):
     def test_disallowed_urls_and_private_dns_never_connect(self):
         self.assertEqual(cdn_url("http://vweixinf.tc.qq.com/110/20401/stodownload?m=x")[1], "vweixinf.tc.qq.com")
         self.assertEqual(cdn_url('http://snsvideo.c2c.wechat.com/test')[1], 'snsvideo.c2c.wechat.com')
-        for url in ('https://snsvideo.c2c.wechat.com.evil.test/x', 'https://other.wechat.com/x'):
+        for url in ('https://snsvideo.c2c.wechat.com.evil.test/x', 'https://other.wechat.com/x',
+                    'https://wxapp.tc.qq.com.evil.test/x', 'https://sub.wxapp.tc.qq.com/x',
+                    'https://wxapp.tc.qq.com:8443/x', 'https://wxapp.tc.qq.com@other.tc.qq.com/x'):
             with self.assertRaises(ProbeError): cdn_url(url)
         for url in ("file:///x", "http://127.0.0.1/x", "https://qpic.cn.evil.test/x", "https://vweixinf.tc.qq.com.evil.test/x", "https://other.tc.qq.com/x", "https://user@emoji.qpic.cn/x", "https://emoji.qpic.cn:444/x", "https://emoji.qpic.cn/x\r\nHost: x"):
             with self.assertRaisesRegex(ProbeError, "sticker_url_not_allowed"):
@@ -159,9 +162,26 @@ class DownloadTests(unittest.TestCase):
         for ip in ("127.0.0.1", "10.1.2.3", "169.254.169.254", "198.18.0.1", "::1", "::ffff:127.0.0.1"):
             values = [(socket.AF_INET6 if ":" in ip else socket.AF_INET, socket.SOCK_STREAM, 6, "", (ip, 443))]
             with patch("socket.getaddrinfo", return_value=values), patch("socket.socket") as connect:
-                with self.assertRaisesRegex(ProbeError, "sticker_url_not_allowed"):
-                    self.download.connection("https", "emoji.qpic.cn", 443)
+                for host in ("emoji.qpic.cn", "wxapp.tc.qq.com"):
+                    with self.assertRaisesRegex(ProbeError, "sticker_url_not_allowed"):
+                        self.download.connection("https", host, 443)
                 connect.assert_not_called()
+
+    def test_wxapp_sticker_checks_original_digest_and_thumbnail_redirect(self):
+        data = picture()
+        message = row(data, cdnurl="http://wxapp.tc.qq.com/original?a=1&amp;b=2",
+                      thumburl="https://wxapp.tc.qq.com/thumb")
+        with patch.object(StickerDownload, "connection", return_value=self.response(data)) as connect:
+            result = read_sticker(Mock(), message)
+            self.assertEqual(result["quality"], "original")
+            self.assertEqual(base64.b64decode(result["data_base64"]), data)
+            connect.assert_called_once_with("http", "wxapp.tc.qq.com", 80)
+            self.assertEqual(connect.return_value.request.call_args.args[1], "/original?a=1&b=2")
+        redirect = self.response(status=302, Location="https://untrusted.tc.qq.com/x")
+        with patch.object(StickerDownload, "connection", side_effect=[self.response(picture("PNG")), redirect]) as connect:
+            self.assertEqual(read_sticker(Mock(), message)["reason"], "sticker_url_not_allowed")
+            self.assertEqual(connect.call_count, 2)
+            self.assertEqual(connect.call_args.args, ("https", "wxapp.tc.qq.com", 443))
 
     def test_pinned_public_socket_preserves_tls_hostname(self):
         values = [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("1.1.1.1", 443))]
