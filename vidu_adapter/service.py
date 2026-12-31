@@ -21,6 +21,11 @@ from vidu_adapter.rtc import Browser
 from vidu_adapter.wire import ProbeError
 
 HOST = ('127.0.0.1', 18769)
+PUBLIC_REASONS = frozenset({
+    'text_no_transcript_timeout', 'text_incomplete_timeout', 'missing_patch',
+    'ai_response_invalid', 'ai_empty_reply', 'reply_invalid', 'memory_limit',
+    'billing_unconfirmed', 'end_unconfirmed', 'hangup_unconfirmed',
+})
 
 
 def load(state):
@@ -76,7 +81,10 @@ class Handler(BaseHTTPRequestHandler):
             # Never write provider responses, SDK errors, chat data or URLs.
             code = str(exc) if isinstance(exc, ProbeError) else type(exc).__name__
             log(self.server.state, error=code, seconds=round(time.monotonic()-start, 2))
-            return self.respond(422, {'error': 'vidu_request_failed'})
+            body = {'error': 'vidu_request_failed'}
+            if isinstance(exc, ProbeError) and code in PUBLIC_REASONS:
+                body['reason'] = code
+            return self.respond(422, body)
         finally:
             self.server.lock.release()
         log(self.server.state, completed=True, seconds=round(time.monotonic()-start, 2))

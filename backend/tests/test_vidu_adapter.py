@@ -72,6 +72,28 @@ class AdapterTests(unittest.TestCase):
                 server.shutdown()
                 thread.join(1)
 
+    @patch('vidu_adapter.service.log')
+    def test_only_known_failure_codes_reach_bridge(self, _log):
+        with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
+            server.auth = b'Bearer fake'
+            server.lock = threading.Lock()
+            server.state = None
+            server.adapter = Mock()
+            server.adapter.complete.side_effect = [ProbeError('text_incomplete_timeout'), ValueError('private')]
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                url = 'http://127.0.0.1:' + str(server.server_port) + '/v1/chat/completions'
+                with httpx.Client(headers={'Authorization': 'Bearer fake'}, trust_env=False) as client:
+                    response = client.post(url, json={})
+                    self.assertEqual(response.status_code, 422)
+                    self.assertEqual(response.json()['reason'], 'text_incomplete_timeout')
+                    self.assertEqual(client.post(url, json={}).json(), {'error': 'vidu_request_failed'})
+                self.assertFalse(server.lock.locked())
+            finally:
+                server.shutdown()
+                thread.join(1)
+
     def test_refuse_partial_or_invented_media(self):
         self.assertIn('choices', validate(encode(self.reply), self.doc))
         for reply in ('5309', '[[STICKER:wave]]', '5309\n[[SPLIT]]\n[[STICKER:invented]]',
@@ -97,6 +119,49 @@ class AdapterTests(unittest.TestCase):
                     encode(dict(self.reply, reply='', extra='unexpected'))):
             with self.assertRaises(ProbeError):
                 validate(raw, doc)
+
+    def test_legacy_card_cannot_override_reply_or_output_contract(self):
+        self.doc['character_card']['data']['system_prompt'] = '只写 memory 和 reply 两个字段'
+        self.doc['memory'] = '保持完整。' * 650
+        for allowed, required in [(True, True), (True, False), (False, False)]:
+            doc = dict(self.doc, reply_allowed=allowed, reply_required=required)
+            sent = json.loads(instructions(doc, None))
+            rules = sent.pop('output_contract')
+            self.assertEqual(sent, doc)
+            self.assertEqual(set(rules['format']), {'memory', 'reply', 'role_card_update'})
+            self.assertEqual(bool(rules['format']['reply']), required)
+            self.assertIn('800', rules['memory'])
+            self.assertIn('4000', rules['memory'])
+            self.assertEqual('example_reply' in rules, allowed)
+            if required:
+                self.assertIn('必须非空', rules['reply'])
+        self.assertNotIn('800', json.loads(instructions(dict(self.doc, memory_max_chars=300), None))
+                         ['output_contract']['memory'])
+
+    def test_missing_patch_and_invalid_closed_json_retry_without_new_live(self):
+        for invalid in ('{"memory":"ok","reply":"5309"}', '{"memory":"ok","reply":"5309",}'):
+            send = Mock()
+            receive = Mock(side_effect=[(10, dict(content=invalid)), (10, dict(content=encode(self.reply)))])
+            def run(system, vision, callback, end):
+                return callback(send, receive, None, 0, end)
+            with patch.object(self.adapter, 'run', side_effect=run) as live:
+                doc = dict(self.doc, reply_target_ids=[])
+                _, _, body = build_request(PROFILE, 'fake', doc, 'schema')
+                result = self.adapter.complete(json.loads(body))
+            self.assertEqual(json.loads(result['choices'][0]['message']['content']), self.reply)
+            self.assertEqual(live.call_count, 1)
+            self.assertEqual(send.call_count, 2)
+            rules = json.loads(send.call_args.args[1]['text_dialog']['content'])['output_contract']
+            if not invalid.endswith(',}'):
+                self.assertIn('role_card_update', rules['correction'])
+
+    def test_incomplete_and_absent_transcripts_are_distinguishable(self):
+        for frames, code in [([], 'text_no_transcript_timeout'),
+                             ([(10, dict(content='{"memory":"some}'))], 'text_incomplete_timeout')]:
+            with self.assertRaisesRegex(ProbeError, code):
+                read_answer(Mock(side_effect=frames + [TimeoutError()]), time.monotonic()+1)
+        with self.assertRaisesRegex(ProbeError, 'force_hangup'):
+            read_answer(Mock(side_effect=ProbeError('force_hangup')), time.monotonic()+1)
 
     def test_image_and_text_share_one_request(self):
         seen = []
