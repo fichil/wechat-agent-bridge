@@ -2,10 +2,12 @@
 
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import urllib.request
 
 FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 DISABLED = (
@@ -50,7 +52,25 @@ def environment():
         "HOMEDRIVE",
         "HOMEPATH",
     }
-    return {k: v for k, v in os.environ.items() if k.upper() in keep}
+    env = {k: v for k, v in os.environ.items() if k.upper() in keep}
+    # Windows login uses the current user's network settings. The standalone
+    # CLI needs explicit variables. Do not forward arbitrary parent proxies,
+    # credentials, remote servers, or URLs carrying paths or query parameters.
+    registry = getattr(urllib.request, "getproxies_registry", None)
+    if registry is not None:
+        try:
+            proxies = registry()
+        except (OSError, ValueError):
+            proxies = {}
+        for scheme in ("http", "https"):
+            value = proxies.get(scheme, "")
+            match = re.fullmatch(
+                r"https?://(?:127\.0\.0\.1|localhost|\[::1\]):([0-9]{1,5})/?", value, re.IGNORECASE
+            )
+            if match and 0 < int(match[1]) <= 65535:
+                env[scheme.upper() + "_PROXY"] = value
+                env["NO_PROXY"] = "127.0.0.1,localhost,::1"
+    return env
 
 
 def status():

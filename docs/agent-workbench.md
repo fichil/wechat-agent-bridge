@@ -4,7 +4,7 @@
 
 ## 第一次设置
 
-1. 在运行机器上使用启动后台的 Windows 用户安装 Codex CLI，确保 PATH 能找到 `codex.exe`。用该用户完成 `codex login`，运行 `codex login status`，再到 Agent 页面检查登录方式。CLI 需要支持 `codex exec`、`--ignore-user-config`、临时会话与 JSON Schema 输出。登录检查只查询状态。
+1. 在运行机器上使用启动后台的 Windows 用户安装 Codex CLI，确保 PATH 能找到 `codex.exe`。用该用户完成 `codex login`，运行 `codex login status`，再到 Agent 页面检查登录方式。CLI 需要支持 `codex exec`、`--ignore-user-config`、临时会话与 JSON Schema 输出。登录检查只查询状态。CLI 会使用该 Windows 用户已启用、无需凭据且位于本机回环地址的 HTTP/HTTPS 代理。修改系统代理后，下一次调用会重新读取。
 2. 按需在 Agent 页检查并安装 Vidu 插件。主程序 ZIP 不含插件。首次安装要有已公开的兼容插件版本，再填写凭据和形象配置。旧版 18769 端口服务须先结束在途调用并停止，避免两个实例同时计费。若存在未核对的计费记录，先核对服务端账单。卸载解除注册，保留本机凭据、版本缓存和计费保护。
 3. 在语音识别和语音合成区域分别设置百炼。识别使用 `qwen3-asr-flash`，合成使用独立配置与音色。兼容的角色音色和风格仍可按角色保留。模型连通性测试可能计费。
 4. 在 Agent 页为服务勾选一种或多种支持的能力并启用。逐项指定主用和备用顺序，检查受影响的能力，再保存。新建 HTTP 配置后需要主动加入顺序。停用或移出顺序的服务不会充当隐式备用。

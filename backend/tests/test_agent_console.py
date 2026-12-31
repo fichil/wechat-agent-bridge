@@ -195,6 +195,22 @@ class AgentConsoleTests(RoleTestCase):
             self.assertIn(flag, args)
         self.assertNotIn("OPENAI_API_KEY", settings["env"])
 
+    def test_cli_follows_windows_loopback_proxy_only(self):
+        proxy = "http://127.0.0.1:10809"
+        with patch.dict(codex_cli.os.environ, {"HTTPS_PROXY": "http://outside.invalid:8000"}):
+            with patch.object(codex_cli.urllib.request, "getproxies_registry", create=True) as settings:
+                settings.return_value = {"https": proxy, "http": "http://[::1]:8888", "no": "*"}
+                env = codex_cli.environment()
+                self.assertEqual(env["HTTPS_PROXY"], proxy)
+                self.assertEqual(env["HTTP_PROXY"], "http://[::1]:8888")
+                self.assertEqual(env["NO_PROXY"], "127.0.0.1,localhost,::1")
+                for value in ("", "http://outside.invalid:90", "http://user:secret@localhost:80",
+                              "http://localhost:99999", "http://127.0.0.1:8888/?key=secret"):
+                    settings.return_value = {"https": value}
+                    self.assertNotIn("HTTPS_PROXY", codex_cli.environment())
+                settings.side_effect = OSError()
+                self.assertNotIn("HTTPS_PROXY", codex_cli.environment())
+
     def test_cli_contract_without_remote_call(self):
         envelope = dict(instructions="brief", memory="", messages=[], character_card={}, reply_required=True)
         with patch.object(
