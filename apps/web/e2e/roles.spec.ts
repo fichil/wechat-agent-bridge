@@ -64,6 +64,14 @@ async function mockWorkspace(page: Page, group = false) {
     const body = route.request().postDataJSON();
     const fail = (code: string, message: string, status = 409) =>
       route.fulfill({ status, json: { code, message } });
+    if (path.endsWith("/workbench/query"))
+      return route.fulfill({
+        json: {
+          items: [],
+          counts: { all: 0, pending: 0, paused: 0 },
+          more: false,
+        },
+      });
     if (path.endsWith("/api-profiles/query"))
       return route.fulfill({ json: { items: [], presets: [] } });
     if (path.endsWith("/voice/service/query"))
@@ -553,7 +561,7 @@ test("per-chat controls preserve memory, block used-card deletion and persist ac
   const { state, roles, pref } = await mockWorkspace(page);
   await page.goto("/workspace/synthetic-account-1/conversations");
   await addRole(page);
-  await page.getByRole("link", { name: "微信会话", exact: true }).click();
+  await page.goto("/workspace/synthetic-account-1/conversations");
   await page
     .getByRole("button", { name: "会话设置：合成会话一", exact: true })
     .click();
@@ -758,4 +766,47 @@ test("late settings responses cannot replace the newly selected conversation", a
   expect(pref("synthetic-account-1", "synthetic-account-1-1").memory).toBe(
     "只保存第二个",
   );
+});
+
+test("长角色卡可查找、撤销、切换字段并恢复万字草稿", async ({ page }, info) => {
+  const { roles } = await mockWorkspace(page);
+  await page.goto("/role-cards");
+  await addRole(page, "小岚");
+  await page.getByRole("button", { name: "全屏编辑", exact: true }).click();
+  const editor = page.getByLabel("角色描述正文");
+  const text = Array.from(
+    { length: 150 },
+    (_, i) => "【第" + i + "节】\n" + "露营记录".repeat(30),
+  ).join("\n");
+  await editor.fill(text);
+  await editor.press("Control+f");
+  await page.getByPlaceholder("查找内容").fill("露营记录");
+  await page.getByPlaceholder("替换为").fill("登山记录");
+  await page.getByRole("button", { name: "全部替换" }).click();
+  await expect(editor).toHaveValue(/登山记录/);
+  await page.getByRole("button", { name: "撤销", exact: true }).click();
+  await expect(editor).toHaveValue(text);
+  await page.getByRole("button", { name: "关闭查找" }).click();
+  await page.getByRole("button", { name: /^性格/ }).click();
+  await page.getByLabel("性格正文").fill("冷静，细心，热爱户外。");
+  await page.getByRole("button", { name: "返回", exact: true }).click();
+  page.on("dialog", (d) => d.accept());
+  await page.reload();
+  await page.locator(".role-list-item").filter({ hasText: "小岚" }).click();
+  await page.getByRole("button", { name: "全屏编辑", exact: true }).click();
+  await page.getByRole("button", { name: "恢复草稿" }).click();
+  await expect(page.getByLabel("性格正文")).toHaveValue(
+    "冷静，细心，热爱户外。",
+  );
+  await page.getByRole("button", { name: /^角色描述/ }).click();
+  await expect(editor).toHaveValue(text);
+  await page.getByRole("button", { name: "保存并返回" }).click();
+  await expect
+    .poll(
+      () => (roles[0]?.card as ReturnType<typeof blankCard>).data.description,
+    )
+    .toBe(text);
+  expect(
+    (roles[0]?.card as ReturnType<typeof blankCard>).data.personality,
+  ).toContain("户外");
 });

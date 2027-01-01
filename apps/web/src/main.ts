@@ -15,6 +15,7 @@ import "element-plus/es/components/tag/style/css";
 import "element-plus/es/components/switch/style/css";
 import "./style.css";
 import "./console.css";
+import "./desk.css";
 import App from "./App.vue";
 import { router } from "./router";
 

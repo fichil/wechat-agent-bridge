@@ -7,6 +7,12 @@ from .conversations import ConversationError
 from integrations import codex_cli
 from .agents.policy import AgentList, PolicyUpdate
 from .role_models import JsonRequest
+from .voice_models import VoiceServiceUpdate
+
+
+class AgentUpdate(PolicyUpdate):
+    voice: VoiceServiceUpdate | None = None
+
 from .workbench import ActivityPage, ActivityQuery, PauseRequest, PauseView
 
 
@@ -38,7 +44,12 @@ def register_console(app, failures):
         return request.app.state.store.agent_settings()
 
     @router.post("/agents/update", response_model=AgentList)
-    def configure_agents(body: PolicyUpdate, request: Request):
+    def configure_agents(body: AgentUpdate, request: Request):
+        if voice := body.voice:
+            return request.app.state.ai.speech.configure_service(
+                voice.expected_revision, voice.workspace_id,
+                voice.api_key.get_secret_value() if voice.api_key else None, policy=body
+            )
         return request.app.state.store.agent_settings(body)
 
     @router.post("/agents/cli", response_model=CliState)

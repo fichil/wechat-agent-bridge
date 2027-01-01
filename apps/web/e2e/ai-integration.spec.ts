@@ -225,23 +225,22 @@ test("independent child voice config, preview and generated reply use the same r
   const card = blankCard();
   card.data.name = "小鲸鱼童声";
   const role = await post(page, "role-cards/create", { card });
-  await page.locator(".bridge-row").filter({ hasText: "阿里云百炼" }).click();
-  await page.getByText("语音合成配置 · 待配置", { exact: true }).click();
+  await page.getByRole("button", { name: "配置 阿里云百炼" }).click();
   await page
     .getByLabel("百炼工作空间 ID", { exact: true })
     .fill("test-workspace");
   await page
     .getByLabel("百炼 API Key", { exact: true })
     .fill("synthetic-bailian-key");
-  await page
-    .getByRole("button", { name: "保存并测试百炼", exact: true })
-    .click();
+  await page.getByRole("button", { name: "测试并保存", exact: true }).click();
   await expect(
-    page.getByText("语音合成配置 · 已验证", { exact: true }),
+    page.getByText("百炼语音测试通过，配置已保存", { exact: true }),
   ).toBeVisible();
+  await page.getByRole("button", { name: "配置 阿里云百炼" }).click();
   await expect(page.getByLabel("百炼 API Key", { exact: true })).toHaveValue(
     "",
   );
+  await page.getByRole("button", { name: "取消", exact: true }).click();
   await page.getByRole("link", { name: "角色卡", exact: true }).click();
   await page
     .locator(".role-list-item")
@@ -433,19 +432,19 @@ async function addApi(
   speechModel = "",
 ) {
   await page
-    .getByRole("button", { name: "新增 API 配置", exact: true })
+    .getByRole("button", { name: "＋ 新增 Agent", exact: true })
     .click();
   await page.getByLabel("配置名称 *", { exact: true }).fill(name);
   await page.getByLabel("服务商 *", { exact: true }).selectOption(provider);
   await page.getByLabel("模型名 *", { exact: true }).fill("synthetic-model");
-  if (speechModel)
+  if (speechModel) {
+    await page.getByText("语音接口与模型").click();
     await page.getByRole("textbox", { name: /^语音模型/ }).fill(speechModel);
+  }
   await page
     .getByLabel("API 密钥 *", { exact: true })
     .fill("synthetic-browser-key");
-  await page
-    .getByRole("button", { name: "保存 API 配置", exact: true })
-    .click();
+  await page.getByRole("button", { name: "测试并新增", exact: true }).click();
   await expect(
     page.getByText("API 配置已保存，所有微信账号共用。", { exact: true }),
   ).toBeVisible();
@@ -615,8 +614,9 @@ test("interrupted result polling resumes the same API task", async ({
 }) => {
   await page.goto(`/workspace/${ids[0]!.account_id}/agents`);
   await addApi(page, "查询恢复");
+  await page.getByRole("button", { name: "配置 查询恢复" }).click();
   let calls = 0;
-  await page.route("**/api/v1/api-profiles/test", async (route) => {
+  await page.route("**/api/v1/api-profiles/update", async (route) => {
     calls++;
     await route.continue();
   });
@@ -625,7 +625,7 @@ test("interrupted result polling resumes the same API task", async ({
     (route) => route.abort(),
     { times: 1 },
   );
-  await page.getByRole("button", { name: "测试可用性", exact: true }).click();
+  await page.getByRole("button", { name: "测试连接", exact: true }).click();
   await expect(
     page.getByRole("button", { name: "继续查询测试结果", exact: true }),
   ).toBeVisible();
@@ -686,17 +686,16 @@ test("global instructions, history-only memory and live reply delivery", async (
   ).toBeVisible();
   await page.goto(`/workspace/${ids[0]!.account_id}/agents`);
   await addApi(page, "生成连接");
-  await page.getByRole("button", { name: "测试可用性", exact: true }).click();
+  await page.getByRole("button", { name: "配置 生成连接" }).click();
+  await page.getByRole("button", { name: "测试连接", exact: true }).click();
   await expect(
     page.locator(".save-notice").filter({ hasText: "文本与 JSON 测试通过" }),
   ).toBeVisible();
   await page.getByLabel("模型名 *", { exact: true }).fill("invalid-model");
   await expect(
-    page.getByRole("button", { name: "测试可用性", exact: true }),
-  ).toBeDisabled();
-  await page
-    .getByRole("button", { name: "保存 API 配置", exact: true })
-    .click();
+    page.getByRole("button", { name: "测试连接", exact: true }),
+  ).toBeEnabled();
+  await page.getByRole("button", { name: "测试并保存", exact: true }).click();
   await expect(
     page.getByRole("alert").filter({ hasText: "认证失败" }),
   ).toBeVisible();
@@ -959,6 +958,7 @@ test("real CRUD uses encrypted keys, preserves omitted keys, and shares across a
 }) => {
   await page.goto(`/workspace/${ids[0]!.account_id}/agents`);
   await addApi(page, "第一连接");
+  await page.getByRole("button", { name: "配置 第一连接" }).click();
   await expect(
     page.getByText("首选 · 第一连接", { exact: false }).first(),
   ).toBeVisible();
@@ -967,19 +967,20 @@ test("real CRUD uses encrypted keys, preserves omitted keys, and shares across a
   const profiles = await post(page, "api-profiles/query");
   expect(JSON.stringify(profiles)).not.toContain("synthetic-browser-key");
   await page.getByLabel("配置名称 *", { exact: true }).fill("改名连接");
-  await page
-    .getByRole("button", { name: "保存 API 配置", exact: true })
-    .click();
+  await page.getByRole("button", { name: "测试并保存", exact: true }).click();
   await expect(
     page.getByText("API 配置已保存，所有微信账号共用。", { exact: true }),
   ).toBeVisible();
   expect((await post(page, "api-profiles/query")).items[0].key_readable).toBe(
     true,
   );
+  await page.getByRole("button", { name: "配置 改名连接" }).click();
   await key.fill("synthetic-rotated-key");
-  await page
-    .getByRole("button", { name: "保存 API 配置", exact: true })
-    .click();
+  await page.getByRole("button", { name: "测试并保存", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "配置 改名连接" }),
+  ).toBeEnabled();
+  await page.getByRole("button", { name: "配置 改名连接" }).click();
   await expect(key).toHaveValue("");
   await page.goto(`/workspace/${ids[1]!.account_id}/agents`);
   await page.locator(".role-list-item").filter({ hasText: "改名连接" }).click();
@@ -1018,27 +1019,26 @@ test("provider presets support protocol switches, editable models, validation an
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`/workspace/${ids[0]!.account_id}/agents`);
   await addApi(page, "Gemini 连接", "gemini");
+  await page.getByRole("button", { name: "配置 Gemini 连接" }).click();
   await page
     .getByLabel("接口协议 *", { exact: true })
     .selectOption("openai_chat_completions");
   await expect(page.getByLabel("API 基础地址 *", { exact: true })).toHaveValue(
     "https://generativelanguage.googleapis.com/v1beta/openai",
   );
+  await page.getByLabel("API 密钥（留空保留原密钥）").fill("synthetic-key");
   await page
     .getByLabel("模型名 *", { exact: true })
     .fill("future-gemini-model");
-  await page
-    .getByRole("button", { name: "保存 API 配置", exact: true })
-    .click();
+  await page.getByRole("button", { name: "测试并保存", exact: true }).click();
   await expect(
     page.getByText("API 配置已保存，所有微信账号共用。", { exact: true }),
   ).toBeVisible();
+  await page.getByRole("button", { name: "配置 Gemini 连接" }).click();
   await page
     .getByLabel("API 基础地址 *", { exact: true })
     .fill("https://example.test/v1?key=synthetic");
-  await page
-    .getByRole("button", { name: "保存 API 配置", exact: true })
-    .click();
+  await page.getByRole("button", { name: "测试并保存", exact: true }).click();
   await expect(page.getByRole("alert")).toContainText("请求格式不正确");
   expect(
     (await post(page, "api-profiles/query")).items[0].base_url,
@@ -1046,15 +1046,13 @@ test("provider presets support protocol switches, editable models, validation an
   await page
     .getByLabel("API 基础地址 *", { exact: true })
     .fill("https://generativelanguage.googleapis.com/v1beta/openai");
-  await page
-    .getByRole("button", { name: "保存 API 配置", exact: true })
-    .click();
+  await page.getByRole("button", { name: "测试并保存", exact: true }).click();
   await expect(
     page.getByText("API 配置已保存，所有微信账号共用。", { exact: true }),
   ).toBeVisible();
   for (const provider of ["anthropic", "grok", "deepseek", "custom"]) {
     await page
-      .getByRole("button", { name: "新增 API 配置", exact: true })
+      .getByRole("button", { name: "＋ 新增 Agent", exact: true })
       .click();
     await page.getByLabel("服务商 *", { exact: true }).selectOption(provider);
     if (provider === "anthropic")
@@ -1072,9 +1070,7 @@ test("provider presets support protocol switches, editable models, validation an
     await page.getByLabel("配置名称 *", { exact: true }).fill(provider);
     await page.getByLabel("模型名 *", { exact: true }).fill("custom-model-id");
     await page.getByLabel("API 密钥 *", { exact: true }).fill("synthetic-only");
-    await page
-      .getByRole("button", { name: "保存 API 配置", exact: true })
-      .click();
+    await page.getByRole("button", { name: "测试并新增", exact: true }).click();
     await expect(
       page.getByText("API 配置已保存，所有微信账号共用。", { exact: true }),
     ).toBeVisible();
@@ -1101,6 +1097,7 @@ test("default inheritance and deletion protection work across two open account p
   const first = await post(page, "role-cards/create", { card });
   await page.goto(`/workspace/${ids[0]!.account_id}/agents`);
   await addApi(page, "默认连接");
+  await page.getByRole("button", { name: "配置 默认连接" }).click();
   const one = (await post(page, "api-profiles/query")).items[0];
   const other = await context.newPage();
   await other.goto(`/workspace/${ids[1]!.account_id}/conversations`);
@@ -1119,6 +1116,7 @@ test("default inheritance and deletion protection work across two open account p
     .getByRole("button", { name: "删除 API 配置", exact: true })
     .click();
   await expect(page.getByRole("alert")).toContainText("1 个会话使用");
+  await page.getByRole("button", { name: "取消", exact: true }).click();
   await addApi(page, "第二连接", "deepseek");
   const updated = await post(page, "agents/query");
   updated.routes.text.reverse();
@@ -1194,6 +1192,7 @@ test("API drafts survive external edits, failed saves and navigation prompts", a
 }) => {
   await page.goto(`/workspace/${ids[0]!.account_id}/agents`);
   await addApi(page, "草稿测试");
+  await page.getByRole("button", { name: "配置 草稿测试" }).click();
   await page.getByLabel("模型名 *", { exact: true }).fill("unsaved-model");
   await page
     .getByLabel("API 密钥（留空保留原密钥）", { exact: true })
@@ -1216,9 +1215,7 @@ test("API drafts survive external edits, failed saves and navigation prompts", a
     expected_revision: revision,
   });
   await expect(page.getByText(/配置已在其他位置变更/)).toBeVisible();
-  await page
-    .getByRole("button", { name: "保存 API 配置", exact: true })
-    .click();
+  await page.getByRole("button", { name: "测试并保存", exact: true }).click();
   await expect(page.getByRole("alert")).toContainText("重新加载");
   await expect(page.getByLabel("模型名 *", { exact: true })).toHaveValue(
     "unsaved-model",
@@ -1251,4 +1248,53 @@ test("API drafts survive external edits, failed saves and navigation prompts", a
       () => JSON.stringify(localStorage) + JSON.stringify(sessionStorage),
     ),
   ).not.toContain("synthetic-unsaved-key");
+});
+
+test("新增和修改 Agent 在一个事务中应用能力和顺序", async ({ page }, info) => {
+  await page.setViewportSize({ width: 1440, height: 1024 });
+  await page.goto("/agents");
+  await page.getByRole("button", { name: "＋ 新增 Agent" }).click();
+  await page.getByLabel("配置名称 *").fill("写作助手");
+  await page.getByLabel("模型名 *").fill("synthetic-writer");
+  await page.getByLabel("文字生成调用位置").selectOption("1");
+  await expect(
+    page.getByRole("switch", { name: "启用服务", exact: true }),
+  ).toBeChecked();
+  await page.screenshot({
+    path: info.outputPath("add-agent.png"),
+    animations: "disabled",
+  });
+  await page.getByLabel("API 密钥 *").fill("synthetic-only");
+  await page.getByRole("button", { name: "测试连接", exact: true }).click();
+  await expect(page.getByText(/文本与 JSON 测试通过/)).toBeVisible();
+  expect((await post(page, "api-profiles/query")).items).toHaveLength(0);
+  await page.getByRole("button", { name: "测试并新增" }).click();
+  await expect(page.getByText(/API 配置已保存/)).toBeVisible();
+  const before = await post(page, "agents/query");
+  const id = before.routes.text[1];
+  expect(before.names[id]).toBe("写作助手");
+  expect(before.agents[id].enabled).toBe(true);
+  await page.screenshot({
+    path: info.outputPath("agents.png"),
+    animations: "disabled",
+  });
+  await page.getByRole("button", { name: "配置 写作助手" }).click();
+  await page.getByLabel("模型名 *").fill("invalid-model");
+  await page.getByLabel("文字生成调用位置").selectOption("0");
+  await page.getByRole("button", { name: "测试并保存" }).click();
+  await expect(page.getByRole("alert")).toContainText("认证失败");
+  await expect(page.getByLabel("模型名 *")).toHaveValue("invalid-model");
+  expect((await post(page, "agents/query")).routes.text).toEqual(
+    before.routes.text,
+  );
+  await page.getByLabel("模型名 *").fill("synthetic-editor");
+  await page.getByRole("button", { name: "测试并保存" }).click();
+  await expect(page.getByText(/API 配置已保存/)).toBeVisible();
+  expect((await post(page, "agents/query")).routes.text).toEqual([
+    id,
+    "codex-cli",
+  ]);
+  expect((await post(page, "api-profiles/query")).items[0].model).toBe(
+    "synthetic-editor",
+  );
 });

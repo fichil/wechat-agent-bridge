@@ -407,12 +407,13 @@ def create_app(probe: AccountProbe = discover_local_accounts, *, conversation_re
 
     @app.post("/api/v1/api-profiles/create", response_model=ProfileTask, status_code=202, responses=failures)
     def create_profile(body: ProfileCreate, request: Request):
-        return request.app.state.ai.start_profile(body.model_dump(exclude={"api_key"}), body.api_key.get_secret_value())
+        return request.app.state.ai.start_profile(body.model_dump(exclude={"api_key", "policy", "preview_only"}),
+            body.api_key.get_secret_value(), policy=body.policy, preview=body.preview_only)
 
     @app.post("/api/v1/api-profiles/update", response_model=ProfileTask, status_code=202, responses=failures)
     def update_profile(body: ProfileUpdate, request: Request):
-        return request.app.state.ai.start_profile(body.model_dump(exclude={"api_key", "profile_id", "expected_revision"}),
-            body.api_key.get_secret_value() if body.api_key is not None else None, body.profile_id, body.expected_revision)
+        return request.app.state.ai.start_profile(body.model_dump(exclude={"api_key", "profile_id", "expected_revision", "policy", "preview_only"}),
+            body.api_key.get_secret_value() if body.api_key is not None else None, body.profile_id, body.expected_revision, policy=body.policy, preview=body.preview_only)
 
     @app.post("/api/v1/api-profiles/test", response_model=ProfileTask, status_code=202, responses=failures)
     def test_profile(body: ProfileTest, request: Request):

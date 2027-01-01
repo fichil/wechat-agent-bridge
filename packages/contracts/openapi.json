@@ -147,7 +147,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/PolicyUpdate"
+                "$ref": "#/components/schemas/AgentUpdate"
               }
             }
           },
@@ -10494,6 +10494,17 @@
           "preview": {
             "type": "string",
             "title": "Preview"
+          },
+          "conversation": {
+            "$ref": "#/components/schemas/Conversation"
+          },
+          "paused": {
+            "type": "boolean",
+            "title": "Paused"
+          },
+          "reply": {
+            "type": "string",
+            "title": "Reply"
           }
         },
         "type": "object",
@@ -10512,7 +10523,10 @@
           "manual",
           "attention",
           "memory_only",
-          "preview"
+          "preview",
+          "conversation",
+          "paused",
+          "reply"
         ],
         "title": "Activity"
       },
@@ -10528,17 +10542,47 @@
           "more": {
             "type": "boolean",
             "title": "More"
+          },
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Counts"
           }
         },
         "type": "object",
         "required": [
           "items",
-          "more"
+          "more",
+          "counts"
         ],
         "title": "ActivityPage"
       },
       "ActivityQuery": {
         "properties": {
+          "account_id": {
+            "type": "string",
+            "maxLength": 128,
+            "title": "Account Id",
+            "default": ""
+          },
+          "search": {
+            "type": "string",
+            "maxLength": 100,
+            "title": "Search",
+            "default": ""
+          },
+          "filter": {
+            "type": "string",
+            "enum": [
+              "all",
+              "pending",
+              "paused"
+            ],
+            "title": "Filter",
+            "default": "all"
+          },
           "offset": {
             "type": "integer",
             "minimum": 0.0,
@@ -10633,6 +10677,80 @@
           "asr_configured"
         ],
         "title": "AgentList"
+      },
+      "AgentUpdate": {
+        "properties": {
+          "expected_revision": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Expected Revision"
+          },
+          "agents": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Selection"
+            },
+            "type": "object",
+            "title": "Agents"
+          },
+          "routes": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "propertyNames": {
+              "enum": [
+                "text",
+                "image",
+                "video",
+                "asr",
+                "tts"
+              ]
+            },
+            "type": "object",
+            "title": "Routes"
+          },
+          "asr_workspace": {
+            "type": "string",
+            "pattern": "^[a-zA-Z0-9-]{0,80}$",
+            "title": "Asr Workspace",
+            "default": ""
+          },
+          "asr_key": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 4096,
+                "minLength": 1,
+                "format": "password",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asr Key"
+          },
+          "voice": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/VoiceServiceUpdate"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "expected_revision",
+          "agents",
+          "routes"
+        ],
+        "title": "AgentUpdate"
       },
       "AiDefaults": {
         "properties": {
@@ -16156,6 +16274,21 @@
             "title": "Speech Model",
             "default": ""
           },
+          "policy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PolicyUpdate"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "preview_only": {
+            "type": "boolean",
+            "title": "Preview Only",
+            "default": false
+          },
           "api_key": {
             "type": "string",
             "maxLength": 8192,
@@ -16468,6 +16601,21 @@
             "pattern": "^[^\\x00-\\x1f]*$",
             "title": "Speech Model",
             "default": ""
+          },
+          "policy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PolicyUpdate"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "preview_only": {
+            "type": "boolean",
+            "title": "Preview Only",
+            "default": false
           },
           "api_key": {
             "anyOf": [

@@ -72,7 +72,7 @@ watch(
               offset: route.query.offset,
             },
           }"
-          >返回总览</RouterLink
+          >返回会话</RouterLink
         >
       </div>
       <div

@@ -51,7 +51,7 @@ class AiExecution:
                     self.wake.set()
         self.executor.submit(run)
 
-    def start_profile(self, fields=None, key=None, identity=None, expected=None):
+    def start_profile(self, fields=None, key=None, identity=None, expected=None, *, policy=None, preview=False):
         save_key = key
         if identity:
             if key is None:
@@ -62,6 +62,8 @@ class AiExecution:
                     raise ConversationError("revision_conflict", "配置已在其他位置更新，请重新加载。", 409)
             if fields is None:
                 fields = saved
+            elif save_key is None and fields["base_url"] != saved["base_url"]:
+                raise ConversationError("new_key_required", "修改 API 地址需重新填写密钥。", 422)
         operation = "test" if fields and "profile_id" in fields else "update" if identity else "create"
         # Fail DPAPI before any network call. Candidate keys are never persisted as job inputs.
         secret_protection.protect(key)
@@ -76,10 +78,21 @@ class AiExecution:
                                  profile_revision=expected if operation=="test" else (expected or 0)+1, settings_revision=settings["revision"]):
                     verification = self.provider.test(fields, key, settings["instructions"])
                     verification['speech'] = self.speech.test(fields, key)
-                if operation == "test":
+                if policy is not None:
+                    choice = policy.agents.get(identity or "$new")
+                    required = set(choice.capabilities) if choice else set()
+                    if verification.get("status") != "passed":
+                        raise ConversationError("agent_test_failed", "连接测试失败，配置未保存。", 422)
+                    if required & {"image", "video"} and verification.get("vision") != "supported":
+                        raise ConversationError("agent_vision_failed", "图片读取测试未通过，配置未保存。", 422)
+                    if "tts" in required and verification["speech"].get("status") != "supported":
+                        raise ConversationError("agent_speech_failed", "语音合成测试未通过，配置未保存。", 422)
+                if preview:
+                    task["verification"] = verification
+                elif operation == "test":
                     self.store.save_verification(identity, expected, verification, task)
                 else:
-                    profile = self.store.save_api_profile(fields, save_key, identity, expected, verification, task)
+                    profile = self.store.save_api_profile(fields, save_key, identity, expected, verification, task, policy=policy)
                     task["profile_id"] = profile["profile_id"]
                 task.update(status="completed", verification=verification)
             except ConversationError as exc:

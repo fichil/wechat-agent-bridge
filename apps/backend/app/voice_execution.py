@@ -147,7 +147,7 @@ class SpeechExecution:
         if future is None: raise ConversationError('voice_busy', '语音服务正在处理其他任务，请稍后试听。', 409)
         return future.result()
 
-    def configure_service(self, revision, workspace_id, key=None):
+    def configure_service(self, revision, workspace_id, key=None, *, policy=None):
         if self.provider is None:
             raise ConversationError('voice_unavailable', '语音服务尚未启用。', 409)
         if self.store.voice_service()['revision'] != revision:
@@ -163,6 +163,8 @@ class SpeechExecution:
             result = self.test(service_profile(workspace_id), key)
             if result.get('status') != 'supported':
                 raise ConversationError('voice_service_test_failed', '百炼语音测试未通过，配置未保存。请检查工作空间和密钥。', 422)
+            if policy is not None:
+                return self.store.agent_settings(policy, (revision, workspace_id, protected, result))
             return self.store.save_voice_service(revision, workspace_id, protected, result)
         future = self.submit('service:bailian', work)
         if future is None: raise ConversationError('voice_busy', '语音服务正在处理其他任务，请稍后重试。', 409)

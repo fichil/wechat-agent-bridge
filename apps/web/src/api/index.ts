@@ -77,10 +77,15 @@ export type Activity = components["schemas"]["Activity"];
 export type PauseOp = components["schemas"]["PauseRequest"]["operation"];
 export type PluginAction = components["schemas"]["PluginRequest"]["operation"];
 export const api = {
-  async activity(offset = 0) {
+  async activity(
+    offset = 0,
+    account_id = "",
+    search = "",
+    filter: "all" | "pending" | "paused" = "all",
+  ) {
     return value(
       await client.POST("/api/v1/workbench/query", {
-        body: { offset, limit: 40 },
+        body: { offset, limit: 40, account_id, search, filter },
       }),
     );
   },
@@ -99,7 +104,7 @@ export const api = {
   async agents() {
     return value(await client.POST("/api/v1/agents/query", { body: {} }));
   },
-  async configureAgents(body: components["schemas"]["PolicyUpdate"]) {
+  async configureAgents(body: components["schemas"]["AgentUpdate"]) {
     return value(await client.POST("/api/v1/agents/update", { body }));
   },
   async cli() {

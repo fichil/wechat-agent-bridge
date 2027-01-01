@@ -3,13 +3,25 @@ import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { ElSelect, ElOption } from "element-plus";
 import "element-plus/es/components/select/style/css";
 import "element-plus/es/components/option/style/css";
-import { api, type Conversation, type ConversationPreferences } from "../api";
+import TextStudio from "./TextStudio.vue";
+import { mergeMemory, draftPrefix } from "../text-edits";
+import {
+  api,
+  ApiFailure,
+  type Message,
+  type Conversation,
+  type ConversationPreferences,
+} from "../api";
 import { onChange } from "../api/events";
 import { useRoleCardsStore } from "../stores/role-cards";
 import { settingsError } from "../role-cards";
 import { useUnsavedChanges } from "../unsaved-changes";
 
-const props = defineProps<{ accountId: string; conversation: Conversation }>();
+const props = defineProps<{
+  accountId: string;
+  conversation: Conversation;
+  editMemory?: boolean;
+}>();
 const emit = defineEmits<{
   back: [];
   saved: [value: ConversationPreferences];
@@ -18,6 +30,38 @@ const cards = useRoleCardsStore();
 const original = ref<ConversationPreferences | null>(null);
 const role = ref<string | null>(null);
 const memory = ref("");
+const studio = ref(false),
+  conflict = ref<ConversationPreferences>(),
+  quotes = ref<Message[]>([]);
+const memoryId = computed(
+  () => "memory/" + props.accountId + "/" + props.conversation.conversation_id,
+);
+async function editMemory() {
+  studio.value = true;
+  const id = memoryId.value;
+  try {
+    const messages = await api.messages(
+      props.accountId,
+      props.conversation.conversation_id,
+    );
+    if (memoryId.value === id) quotes.value = messages.items || [];
+  } catch {
+    quotes.value = [];
+  }
+}
+function resolve(value: string) {
+  if (!original.value || !conflict.value) return;
+  original.value.memory = conflict.value.memory;
+  original.value.memory_revision = conflict.value.memory_revision;
+  memory.value = value;
+  conflict.value = undefined;
+  error.value = "";
+}
+function exitStudio() {
+  studio.value = false;
+  if (props.editMemory && !dirty.value) emit("back");
+}
+
 const scanInterval = ref(2);
 const maxRetries = ref(10);
 const proactiveEnabled = ref(false);
@@ -69,6 +113,9 @@ async function load(preserve = false) {
   if (!preserve) notice.value = "";
   if (!preserve) {
     original.value = null;
+    quotes.value = [];
+    studio.value = false;
+    conflict.value = undefined;
     role.value = null;
     memory.value = "";
     scanInterval.value = 2;
@@ -88,6 +135,7 @@ async function load(preserve = false) {
       if (original.value) original.value.effective = result.effective;
       return;
     }
+    if (!original.value && props.editMemory) void editMemory();
     original.value = result;
     role.value = result.role_card_code;
     memory.value = result.memory;
@@ -123,12 +171,16 @@ async function save(): Promise<boolean> {
       "重试次数需为 0–100 的整数，扫描间隔需为 1–3600 的整数，群聊条数需为 1–1000 的整数。";
     return false;
   }
+  if (conflict.value) {
+    studio.value = true;
+    return false;
+  }
   if (!dirty.value) return true;
   const ticket = generation;
   saving.value = true;
   error.value = notice.value = "";
   try {
-    const result = await api.savePreferences({
+    const body: Parameters<typeof api.savePreferences>[0] = {
       account_id: props.accountId,
       conversation_id: props.conversation.conversation_id,
       expected_revision: original.value.revision,
@@ -151,8 +203,42 @@ async function save(): Promise<boolean> {
             expected_memory_revision: original.value.memory_revision,
           }
         : {}),
-    });
+    };
+    let result: ConversationPreferences | undefined;
+    const originalMemory = original.value.memory;
+    for (let attempt = 0; !result; attempt++) {
+      try {
+        result = await api.savePreferences(body);
+      } catch (e) {
+        if (
+          !(e instanceof ApiFailure) ||
+          e.code !== "ai_memory_conflict" ||
+          body.memory === undefined ||
+          attempt >= 3
+        )
+          throw e;
+        const latest = await api.preferences(
+          body.account_id,
+          body.conversation_id,
+        );
+        if (ticket !== generation) return false;
+        if (latest.revision !== body.expected_revision)
+          throw new Error("会话设置也已变更，草稿已保留，请核对后重新加载。");
+        const merged = mergeMemory(originalMemory, memory.value, latest.memory);
+        if (merged === null) {
+          conflict.value = latest;
+          if (!studio.value) void editMemory();
+          error.value = "记忆有重叠修改，请核对后保存。";
+          return false;
+        }
+        body.memory = merged;
+        body.expected_memory_revision = latest.memory_revision;
+      }
+    }
     if (ticket !== generation) return false;
+    try {
+      sessionStorage.removeItem(draftPrefix + memoryId.value);
+    } catch {}
     original.value = result;
     role.value = result.role_card_code;
     memory.value = result.memory;
@@ -208,7 +294,7 @@ onBeforeUnmount(() => {
   generation++;
   unsubscribe();
 });
-defineExpose({ beforeLeave });
+defineExpose({ beforeLeave, editMemory });
 </script>
 
 <template>
@@ -355,16 +441,41 @@ defineExpose({ beforeLeave });
           {{ original.effective?.active_api_profile_name || "未配置" }}
           <RouterLink to="/agents">管理全局 Agent</RouterLink>
         </p>
+        <ElButton @click="editMemory">全屏编辑记忆</ElButton>
         <label class="editor-field memory-field"
           ><span>记忆 <small>可随时编辑，保存后仅存于本机</small></span
           ><textarea
             v-model="memory"
             class="editor-input memory-editor"
-            rows="16"
+            rows="7"
             placeholder="尚无记忆，可在此手动填写。"
           />
         </label>
       </fieldset>
     </form>
+    <TextStudio
+      v-if="studio && original"
+      :title="conversation.name"
+      :identity="memoryId"
+      :fields="[
+        {
+          key: 'memory',
+          label: '会话记忆',
+          text: memory,
+          base: original.memory,
+        },
+      ]"
+      start="memory"
+      :messages="quotes"
+      :role-code="original.effective?.role_card_code || undefined"
+      :busy="busy"
+      :dirty="dirty"
+      :error="error"
+      :save="save"
+      :conflict="conflict?.memory"
+      @resolve="resolve"
+      @change="(_, value) => (memory = value)"
+      @close="exitStudio"
+    />
   </section>
 </template>

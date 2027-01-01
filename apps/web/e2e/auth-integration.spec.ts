@@ -167,7 +167,7 @@ test("logout bypasses unsaved draft guards and destroys sensitive drafts", async
   await signIn(page);
   await page.goto(`/workspace/${accountId}/agents`);
   await page
-    .getByRole("button", { name: "新增 API 配置", exact: true })
+    .getByRole("button", { name: "＋ 新增 Agent", exact: true })
     .click();
   await page
     .getByLabel("API 密钥 *", { exact: true })
@@ -191,7 +191,7 @@ test("logout bypasses unsaved draft guards and destroys sensitive drafts", async
   await page.getByRole("button", { name: "登录", exact: true }).click();
   await expect(page).toHaveURL(`/workspace/${accountId}/agents`);
   await page
-    .getByRole("button", { name: "新增 API 配置", exact: true })
+    .getByRole("button", { name: "＋ 新增 Agent", exact: true })
     .click();
   await expect(page.getByLabel("API 密钥 *", { exact: true })).toHaveValue("");
 });

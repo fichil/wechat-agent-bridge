@@ -20,17 +20,11 @@ const current = computed(
 const links = computed(
   () =>
     [
+      ["/home", "微信会话", "M3 4h18v13H9l-6 4z M8 9h8 M8 13h5"],
       [
-        "/home",
-        "运行总览",
-        "M3 4h7v7H3z M14 4h7v4h-7z M3 15h7v5H3z M14 12h7v8h-7z",
-      ],
-      [
-        current.value
-          ? "/workspace/" + current.value + "/conversations"
-          : "/accounts",
-        "微信会话",
-        "M3 4h18v13H9l-6 4z M8 9h8 M8 13h5",
+        current.value ? "/workspace/" + current.value + "/logs" : "/accounts",
+        "运行日志",
+        "M3 12h4l3-8 5 16 3-8h3",
       ],
       [
         "/agents",
@@ -44,28 +38,18 @@ const links = computed(
       ],
       [
         "/stickers",
-        "表情包",
+        "表情库",
         "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0 M9 9v1 M15 9v1 M8 14q4 5 8 0",
       ],
       [
-        current.value ? "/workspace/" + current.value + "/logs" : "/accounts",
-        "运行日志",
-        "M5 3h14v18H5z M9 8h6 M9 12h6 M9 16h4",
-      ],
-      [
         "/settings/notifications",
-        "消息通知",
+        "系统设置",
         "M5 10a7 7 0 0 1 14 0v4l2 3H3l2-3z M10 20h4",
       ],
       [
         "/accounts",
         "微信账号",
         "M16 7a4 4 0 1 1-8 0 4 4 0 0 1 8 0 M4 21q0-7 8-7t8 7",
-      ],
-      [
-        "/settings/updates",
-        "程序更新",
-        "M4 12a8 8 0 1 1 2 5 M4 6v6h6 M12 16V8 M9 11l3-3 3 3",
       ],
     ] as const,
 );
@@ -94,8 +78,10 @@ watch(
           @click="route.path === url && scrollCurrent()"
           :class="{
             here:
-              route.path === url &&
-              (current || !['微信会话', '运行日志'].includes(label)),
+              (route.path === url && (current || label !== '运行日志')) ||
+              (label === '系统设置' && route.path.startsWith('/settings/')) ||
+              (label === '微信会话' &&
+                route.params.section === 'conversations'),
           }"
         >
           <svg
@@ -114,19 +100,27 @@ watch(
           {{ label }}
         </RouterLink>
       </nav>
+      <AdminMenu />
     </aside>
     <div class="bridge-body">
-      <header class="bridge-top"><span>AGENT BRIDGE</span><AdminMenu /></header>
       <div
         class="bridge-view"
+        :class="{ home: route.path === '/home' }"
         :aria-label="
           route.path === '/role-cards'
             ? '角色卡'
-            : route.params.section === 'conversations'
+            : route.path === '/home' || route.params.section === 'conversations'
               ? '会话'
               : undefined
         "
       >
+        <nav v-if="route.path.startsWith('/settings/')" class="settings-tabs">
+          <RouterLink to="/settings/notifications">消息通知</RouterLink>
+          <RouterLink to="/settings/updates">程序更新</RouterLink>
+          <RouterLink v-if="current" :to="'/workspace/' + current + '/settings'"
+            >会话过滤与提示词</RouterLink
+          >
+        </nav>
         <RouterView />
       </div>
     </div>

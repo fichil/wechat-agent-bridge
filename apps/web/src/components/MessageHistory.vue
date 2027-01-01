@@ -4,7 +4,11 @@ import type { Conversation } from "../api";
 import { useMessagesStore } from "../stores/messages";
 import MessageImage from "./MessageImage.vue";
 import { formatTime } from "../reasons";
-const props = defineProps<{ accountId: string; conversation?: Conversation }>();
+const props = defineProps<{
+  accountId: string;
+  conversation?: Conversation;
+  compact?: boolean;
+}>();
 const store = useMessagesStore();
 const viewport = ref<HTMLElement>();
 const atBottom = ref(true);
@@ -112,7 +116,7 @@ onBeforeUnmount(() => {
       </p>
     </div>
     <template v-else>
-      <header class="message-heading">
+      <header v-if="!compact" class="message-heading">
         <strong>{{ conversation.name }}</strong
         ><ElButton
           size="small"
@@ -141,7 +145,16 @@ onBeforeUnmount(() => {
       >
         部分消息或发送者资料暂不可用，已保留可读取的记录。
       </div>
-      <p v-if="store.page" class="subtle" role="status">
+      <p
+        v-if="
+          store.page &&
+          (!compact ||
+            store.page.source_state !== 'online' ||
+            store.page.coverage !== 'complete')
+        "
+        class="subtle"
+        role="status"
+      >
         {{
           store.page.source_state === "online"
             ? "后台自动同步"

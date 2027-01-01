@@ -56,6 +56,33 @@ class AgentConsoleTests(RoleTestCase):
         self.assertEqual(self.route(text=["codex-cli"] * 2).status_code, 422)
         self.assertEqual(self.route(asr=["vidu"]).status_code, 422)
 
+    def test_pending_inbox_keeps_unknown_delivery_after_newer_activity(self):
+        self.delta(content={"text": "周末去北门"})
+        first = self.execute()
+        self.finish(first, "unknown")
+        # Simulate a later successful run without discarding the unresolved delivery.
+        def later():
+            with self.store.db:
+                self.store.db.execute(
+                    "UPDATE deliveries SET code='send_unknown_isolated' WHERE run_id=?",
+                    (first["run_id"],),
+                )
+                self.store.db.execute(
+                    "UPDATE ai_sessions SET paused=0 WHERE account_id=? AND conversation_id=?",
+                    (self.aid, self.cid),
+                )
+        self.store.call(later)
+        self.delta(2, content={"text": "新的安排"})
+        second = self.execute()
+        self.assertNotEqual(second["run_id"], first["run_id"])
+        page = self.post("workbench/query", filter="pending", search="北门").json()
+        self.assertEqual(page["counts"]["pending"], 1)
+        item = page["items"][0]
+        self.assertEqual((item["run_id"], item["delivery"]), (first["run_id"], "unknown"))
+        self.assertEqual(item["preview"], "新的安排")
+        self.store.update_delivery(self.aid, self.cid, first["run_id"], "confirmed_sent")
+        self.assertFalse(self.post("workbench/query", filter="pending").json()["items"])
+
     def _private_sticker(self):
         from test_stickers import picture
 

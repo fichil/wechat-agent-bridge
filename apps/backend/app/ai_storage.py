@@ -70,7 +70,7 @@ class AiStoreMixin:
             raise ConversationError('api_profile_not_found','请在全局 Agent 中检查 Codex CLI。',404)
         return self.call(self._profile, identity)
 
-    def save_api_profile(self, fields, key=None, identity=None, expected_revision=None, verification=None, task=None):
+    def save_api_profile(self, fields, key=None, identity=None, expected_revision=None, verification=None, task=None, *, policy=None):
         fields = dict(fields)
         speech_protocol = fields.pop('speech_protocol', 'auto')
         speech_model = fields.pop('speech_model', '')
@@ -100,11 +100,15 @@ class AiStoreMixin:
                     import json
                     revision = self.db.execute("SELECT revision FROM api_profiles WHERE profile_id=?", (code,)).fetchone()[0]
                     self.db.execute("INSERT OR REPLACE INTO api_verifications VALUES(?,?,?)", (code, revision, json.dumps(verification)))
+                if policy is not None:
+                    self._apply_policy(policy, None if identity else code)
                 result = self._profile(code)
                 if task is not None:
-                    task.update(status="completed", profile_id=code, profile=result, verification=verification, completed_at=timestamp)
-                    self.db.execute("UPDATE api_tasks SET payload=? WHERE task_id=?", (json.dumps(task), task["task_id"]))
-            self._ai_notify()
+                    completed = dict(task, status="completed", profile_id=code, profile=result, verification=verification, completed_at=timestamp)
+                    self.db.execute("UPDATE api_tasks SET payload=? WHERE task_id=?", (json.dumps(completed), task["task_id"]))
+            if task is not None:
+                task.update(completed)
+            self._notify_settings()
             return result
         return self.call(write)
 

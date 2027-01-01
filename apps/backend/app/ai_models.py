@@ -64,7 +64,15 @@ class ProfileFields(JsonRequest):
         return self
 
 
-class ProfileCreate(ProfileFields):
+from .agents.policy import PolicyUpdate
+
+
+class ProfileDraft(ProfileFields):
+    policy: PolicyUpdate | None = None
+    preview_only: bool = False
+
+
+class ProfileCreate(ProfileDraft):
     api_key: SecretStr = Field(min_length=1, max_length=8192)
 
     @model_validator(mode="after")
@@ -83,7 +91,7 @@ class ProfileDelete(ProfileQuery):
     expected_revision: int = Field(ge=1)
 
 
-class ProfileUpdate(ProfileFields, ProfileDelete):
+class ProfileUpdate(ProfileDraft, ProfileDelete):
     api_key: SecretStr | None = Field(default=None, min_length=1, max_length=8192)
 
     @model_validator(mode="after")

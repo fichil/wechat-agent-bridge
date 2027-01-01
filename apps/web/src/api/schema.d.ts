@@ -1463,6 +1463,11 @@ export interface components {
             memory_only: boolean;
             /** Preview */
             preview: string;
+            conversation: components["schemas"]["Conversation"];
+            /** Paused */
+            paused: boolean;
+            /** Reply */
+            reply: string;
         };
         /** ActivityPage */
         ActivityPage: {
@@ -1470,9 +1475,29 @@ export interface components {
             items: components["schemas"]["Activity"][];
             /** More */
             more: boolean;
+            /** Counts */
+            counts: {
+                [key: string]: number;
+            };
         };
         /** ActivityQuery */
         ActivityQuery: {
+            /**
+             * Account Id
+             * @default
+             */
+            account_id: string;
+            /**
+             * Search
+             * @default
+             */
+            search: string;
+            /**
+             * Filter
+             * @default all
+             * @enum {string}
+             */
+            filter: "all" | "pending" | "paused";
             /**
              * Offset
              * @default 0
@@ -1508,6 +1533,27 @@ export interface components {
             asr_workspace: string;
             /** Asr Configured */
             asr_configured: boolean;
+        };
+        /** AgentUpdate */
+        AgentUpdate: {
+            /** Expected Revision */
+            expected_revision: number;
+            /** Agents */
+            agents: {
+                [key: string]: components["schemas"]["Selection"];
+            };
+            /** Routes */
+            routes: {
+                [key: string]: string[];
+            };
+            /**
+             * Asr Workspace
+             * @default
+             */
+            asr_workspace: string;
+            /** Asr Key */
+            asr_key?: string | null;
+            voice?: components["schemas"]["VoiceServiceUpdate"] | null;
         };
         /** AiDefaults */
         AiDefaults: {
@@ -3414,6 +3460,12 @@ export interface components {
              * @default
              */
             speech_model: string;
+            policy?: components["schemas"]["PolicyUpdate"] | null;
+            /**
+             * Preview Only
+             * @default false
+             */
+            preview_only: boolean;
             /**
              * Api Key
              * Format: password
@@ -3530,6 +3582,12 @@ export interface components {
              * @default
              */
             speech_model: string;
+            policy?: components["schemas"]["PolicyUpdate"] | null;
+            /**
+             * Preview Only
+             * @default false
+             */
+            preview_only: boolean;
             /** Api Key */
             api_key?: string | null;
         };
@@ -4272,7 +4330,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["PolicyUpdate"];
+                "application/json": components["schemas"]["AgentUpdate"];
             };
         };
         responses: {

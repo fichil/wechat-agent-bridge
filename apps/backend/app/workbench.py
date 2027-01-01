@@ -6,9 +6,14 @@ from pydantic import Field, BaseModel
 from .role_models import PreferencesQuery, JsonRequest
 from .conversations import ConversationError
 from .role_storage import conflict
+from .conversation_models import Conversation, Exclusions
+from .conversation_settings import ConversationSettingsStore
 
 
 class ActivityQuery(JsonRequest):
+    account_id: str = Field(default="", max_length=128)
+    search: str = Field(default="", max_length=100)
+    filter: Literal["all", "pending", "paused"] = "all"
     offset: int = Field(default=0, ge=0)
     limit: int = Field(default=40, ge=1, le=100)
 
@@ -40,11 +45,15 @@ class Activity(BaseModel):
     attention: bool
     memory_only: bool
     preview: str
+    conversation: Conversation
+    paused: bool
+    reply: str
 
 
 class ActivityPage(BaseModel):
     items: list[Activity]
     more: bool
+    counts: dict[str, int]
 
 
 class Workbench:
@@ -165,60 +174,96 @@ class Workbench:
 
     def activity(self, body):
         def read():
-            # One most recent task per conversation. An unresolved delivery outranks normal history.
-            rows = self.db.execute(
-                """WITH last AS (
-              SELECT account_id,conversation_id,max(rowid) AS latest FROM ai_runs GROUP BY account_id,conversation_id)
-              SELECT c.account_id,c.conversation_id,c.payload AS conv,r.run_id,r.payload AS run,p.ai_enabled,
-                     h.cutoff IS NOT NULL AS manual,
-                     EXISTS(SELECT 1 FROM deliveries d WHERE d.run_id=r.run_id AND d.status IN ('failed','unknown')) AS send_error
-              FROM conversations c LEFT JOIN last l USING(account_id,conversation_id)
-              LEFT JOIN ai_runs r ON r.rowid=l.latest
-              LEFT JOIN conversation_preferences p ON p.account_id=c.account_id AND p.conversation_id=c.conversation_id
-              LEFT JOIN agent_pauses h ON h.account_id=c.account_id AND h.conversation_id=c.conversation_id
-              WHERE r.run_id IS NOT NULL OR p.ai_enabled=1
-              ORDER BY send_error DESC,coalesce(r.status IN ('failed','conflicted'),0) DESC,manual DESC,
-                       l.latest DESC,c.conversation_id LIMIT ? OFFSET ?""",
-                (body.limit + 1, body.offset),
-            )
+            rules = {}
+            for aid, wxid in self.db.execute("SELECT account_id,wxid FROM accounts"):
+                row = self.db.execute("SELECT payload FROM conversation_settings WHERE account_key=?",
+                                      (ConversationSettingsStore.key(wxid),)).fetchone()
+                rules[aid] = json.loads(row[0]) if row else Exclusions().model_dump()
+
+            # Count before paging. Prefer an unresolved delivery even when a later run succeeded.
+            query = """
+                WITH latest AS (
+                    SELECT account_id,conversation_id,max(rowid) AS seq FROM ai_runs
+                    GROUP BY account_id,conversation_id
+                ), unresolved AS (
+                    SELECT d.account_id,d.conversation_id,
+                        coalesce(min(r.rowid) FILTER (WHERE d.status='unknown'), min(r.rowid)) AS seq
+                    FROM deliveries d JOIN ai_runs r ON r.run_id=d.run_id
+                    WHERE d.status IN ('unknown','failed') GROUP BY d.account_id,d.conversation_id
+                ), inbox AS (
+                    SELECT c.account_id,c.conversation_id,c.sort_timestamp, c.category,
+                           r.rowid AS seq, h.cutoff IS NOT NULL AS manual,
+                           coalesce(s.paused,0) OR h.cutoff IS NOT NULL AS paused,
+                           u.seq IS NOT NULL OR coalesce(r.status IN ('failed','conflicted'),0) AS pending
+                    FROM conversations c
+                    LEFT JOIN latest l USING(account_id,conversation_id)
+                    LEFT JOIN unresolved u USING(account_id,conversation_id)
+                    LEFT JOIN ai_runs r ON r.rowid=coalesce(u.seq,l.seq)
+                    LEFT JOIN agent_pauses h ON h.conversation_id=c.conversation_id AND h.account_id=c.account_id
+                    LEFT JOIN ai_sessions s ON s.conversation_id=c.conversation_id AND s.account_id=c.account_id
+                    WHERE (c.active=1 OR u.seq IS NOT NULL)
+                    AND (:aid='' OR c.account_id=:aid)
+                    AND (:q='' OR instr(lower(json_extract(c.payload,'$.name')),:q)
+                         OR instr(lower(json_extract(c.payload,'$.summary')),:q)
+                         OR EXISTS (SELECT 1 FROM messages m WHERE m.account_id=c.account_id
+                           AND m.conversation_id=c.conversation_id
+                           AND (instr(lower(json_extract(m.payload,'$.content.text')),:q)
+                             OR instr(lower(json_extract(m.payload,'$.content.transcript')),:q))))
+                )
+                SELECT * FROM inbox ORDER BY pending DESC,sort_timestamp DESC,seq DESC,conversation_id
+            """
+            counts = dict(all=0, pending=0, paused=0)
+            page = []
+            for item in self.db.execute(query, dict(aid=body.account_id, q=body.search.lower().strip())):
+                if not item["pending"] and rules[item["account_id"]].get(item["category"]):
+                    continue
+                counts["all"] += 1
+                counts["pending"] += item["pending"]
+                counts["paused"] += item["paused"]
+                if (body.filter == "all" or item[body.filter]) and (
+                    body.offset < counts[body.filter] <= body.offset + body.limit
+                ):
+                    page.append(item)
+
             result = []
-            for row in rows:
-                if len(result) == body.limit:
-                    return dict(items=result, more=True)
+            for item in page:
+                aid, cid = item["account_id"], item["conversation_id"]
+                row = self.db.execute("""
+                    SELECT c.payload AS conv,r.run_id,r.payload AS run,p.ai_enabled,p.revision,p.memory_revision
+                    FROM conversations c LEFT JOIN ai_runs r ON r.rowid=?
+                    LEFT JOIN conversation_preferences p USING(account_id,conversation_id)
+                    WHERE c.account_id=? AND c.conversation_id=?""", (item["seq"], aid, cid)).fetchone()
                 run = json.loads(row["run"] or "{}")
                 rid = row["run_id"]
-                state = self._delivery_public(rid)["status"] if rid else "not_required"
+                parts = self.db.execute(
+                    "SELECT status,text FROM deliveries WHERE run_id=? ORDER BY part_index", (rid,)
+                ).fetchall() if rid else []
+                statuses = {part["status"] for part in parts}
+                state = next((k for k in ("unknown","sending","failed","queued","cancelled","sent")
+                              if k in statuses), "not_required")
                 conv = json.loads(row["conv"])
+                conv.update(avatar=self._get_avatar("conversation:"+cid), ai_enabled=bool(row["ai_enabled"]),
+                            preferences_revision=row["revision"] or 0, memory_revision=row["memory_revision"] or 0,
+                            ai_paused=bool(item["paused"]), ai_run_status=run.get("status"))
                 msg = self.db.execute(
-                    "SELECT m.payload FROM messages m JOIN ai_run_messages rm USING(message_id) WHERE rm.run_id=? ORDER BY m.sort_key DESC LIMIT 1",
-                    (rid,),
+                    "SELECT payload FROM messages WHERE account_id=? AND conversation_id=? ORDER BY sort_key DESC LIMIT 1",
+                    (aid, cid),
                 ).fetchone()
                 last = json.loads(msg[0]) if msg else {}
                 content = last.get("content", {})
-                preview = (
-                    content.get("text")
-                    or content.get("transcript")
-                    or {"video": "[视频]", "image": "[图片]", "voice": "[语音]"}.get(last.get("type"), "")
-                )
-                result.append(
-                    dict(
-                        account_id=row["account_id"],
-                        conversation_id=row["conversation_id"],
-                        name=conv.get("name") or row["conversation_id"],
-                        run_id=rid,
-                        started_at=run.get("started_at"),
-                        status=run.get("status", "idle"),
-                        delivery=state,
-                        profile=run.get("profile_name"),
-                        error=run.get("message"),
-                        steps=run.get("media_steps", {}),
-                        enabled=bool(row["ai_enabled"]),
-                        manual=bool(row["manual"]),
-                        attention=bool(row["send_error"] or run.get("status") in ("failed", "conflicted")),
-                        memory_only=run.get("processing_type") == "memory_backfill",
-                        preview=preview[:160],
-                    )
-                )
-            return dict(items=result, more=False)
+                preview = (content.get("text") or content.get("transcript")
+                           or {"video": "[视频]", "image": "[图片]", "voice": "[语音]", "sticker":"[表情]"}.get(last.get("type"))
+                           or conv.get("summary") or "")
+                result.append(dict(
+                    account_id=aid, conversation_id=cid, conversation=conv, name=conv.get("name") or cid,
+                    run_id=rid, started_at=run.get("started_at"), status=run.get("status", "idle"),
+                    delivery=state, profile=run.get("profile_name"), error=run.get("message"),
+                    steps=run.get("media_steps", {}), enabled=bool(row["ai_enabled"]),
+                    manual=bool(item["manual"]), paused=bool(item["paused"]), attention=bool(item["pending"]),
+                    memory_only=run.get("processing_type") == "memory_backfill", preview=preview[:160],
+                    reply="\n".join(part["text"] for part in parts if part["status"] == state)
+                          if state in ("unknown", "failed") else "",
+                ))
+            return dict(items=result, counts=counts, more=counts[body.filter] > body.offset + body.limit)
 
         return self.call(read)

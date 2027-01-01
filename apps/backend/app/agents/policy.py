@@ -122,53 +122,78 @@ class AgentPolicy:
         self.db.execute("INSERT OR REPLACE INTO metadata VALUES(?,?)", (POLICY, json.dumps(policy)))
         self.db.execute("UPDATE ai_defaults SET revision=revision+1 WHERE singleton=1")
 
-    def agent_settings(self, body=None):
+    def _apply_policy(self, body, new_id=None):
+        """Validate against the post-edit catalog inside the caller's write transaction."""
+        if new_id:
+            if "$new" not in body.agents or new_id in body.agents:
+                conflict()
+            entries = dict(body.agents)
+            entries[new_id] = entries.pop("$new")
+            routes = {k: [new_id if pid == "$new" else pid for pid in ids]
+                      for k, ids in body.routes.items()}
+            body = body.model_copy(update=dict(agents=entries, routes=routes))
+        catalog = self._catalog()
+        if (
+            body.expected_revision != catalog["revision"]
+            or body.agents.keys() != catalog["agents"].keys()
+        ):
+            conflict()
+
+        def invalid():
+            raise ConversationError(
+                "invalid_agent_route", "请核对服务能力、首选与备用顺序，避免重复或不支持的服务。", 422
+            )
+
+        if body.routes.keys() != DEFAULTS.keys():
+            invalid()
+        for pid, selection in body.agents.items():
+            caps = selection.capabilities
+            if (
+                len(set(caps)) != len(caps)
+                or set(caps) - set(catalog["supported"][pid])
+                or (selection.enabled and not caps)
+            ):
+                invalid()
+        for cap, ids in body.routes.items():
+            if len(set(ids)) != len(ids) or any(
+                pid not in body.agents or cap not in body.agents[pid].capabilities for pid in ids
+            ):
+                invalid()
+        policy = dict(
+            asr_workspace=body.asr_workspace,
+            revision=body.expected_revision,
+            routes=body.routes,
+            agents=body.model_dump()["agents"],
+        )
+        if body.asr_key:
+            secret = body.asr_key.get_secret_value().strip()
+            if not secret:
+                invalid()
+            protected = secret_protection.protect(secret)
+            self.db.execute("INSERT OR REPLACE INTO metadata VALUES('agents:asr',?)", (protected,))
+        self._write_policy(policy)
+
+    def agent_settings(self, body=None, voice=None):
         def owner():
             if body is None:
                 return self._catalog()
             with self.db:
                 self.db.execute("BEGIN IMMEDIATE")
-                catalog = self._catalog()
-                if (
-                    body.expected_revision != catalog["revision"]
-                    or body.agents.keys() != catalog["agents"].keys()
-                ):
-                    conflict()
-
-                def invalid():
-                    raise ConversationError(
-                        "invalid_agent_route", "请核对服务能力、首选与备用顺序，避免重复或不支持的服务。", 422
-                    )
-
-                if body.routes.keys() != DEFAULTS.keys():
-                    invalid()
-                for pid, selection in body.agents.items():
-                    caps = selection.capabilities
-                    if (
-                        len(set(caps)) != len(caps)
-                        or set(caps) - set(catalog["supported"][pid])
-                        or (selection.enabled and not caps)
-                    ):
-                        invalid()
-                for cap, ids in body.routes.items():
-                    if len(set(ids)) != len(ids) or any(
-                        pid not in body.agents or cap not in body.agents[pid].capabilities for pid in ids
-                    ):
-                        invalid()
-                policy = dict(
-                    asr_workspace=body.asr_workspace,
-                    revision=body.expected_revision,
-                    routes=body.routes,
-                    agents=body.model_dump()["agents"],
-                )
-                if body.asr_key:
-                    protected = secret_protection.protect(body.asr_key.get_secret_value().strip())
-                    self.db.execute("INSERT OR REPLACE INTO metadata VALUES('agents:asr',?)", (protected,))
-                self._write_policy(policy)
-            self._ai_notify()
+                if voice:
+                    self._write_voice_service(*voice)
+                self._apply_policy(body)
+            self._notify_settings()
             return self._catalog()
 
         return self.call(owner)
+
+    def _notify_settings(self):
+        # A failed event listener cannot undo a committed configuration.
+        try:
+            self._ai_notify()
+        except Exception:
+            import logging
+            logging.getLogger(__name__).exception("Agent settings committed, refresh failed")
 
     def _revision_of(self, pid):
         if pid == "codex-cli":

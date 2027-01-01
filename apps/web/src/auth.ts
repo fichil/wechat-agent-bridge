@@ -1,3 +1,4 @@
+import { clearTextDrafts } from "./text-edits";
 import { reactive } from "vue";
 import { ConnectionFailure } from "./connection";
 import type { components } from "./api/schema";
@@ -42,6 +43,7 @@ export function safeReturn(value: unknown): string {
 }
 
 function clearSession() {
+  clearTextDrafts();
   generation++;
   clearTimeout(expiryTimer);
   for (const request of requests) request.abort();

@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { useRoute } from "vue-router";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { ElMessageBox } from "element-plus";
 import { api, type RoleCard } from "../api";
 import { useRoleCardsStore } from "../stores/role-cards";
@@ -11,6 +12,8 @@ import {
   settingsError,
 } from "../role-cards";
 import { useUnsavedChanges } from "../unsaved-changes";
+import TextStudio from "./TextStudio.vue";
+import { draftPrefix } from "../text-edits";
 import RoleVoiceSettings from "./RoleVoiceSettings.vue";
 
 const cards = useRoleCardsStore();
@@ -19,6 +22,24 @@ void config.load();
 const selected = ref<RoleCard | null>(null);
 const editing = ref(false);
 const draft = ref(blankCard());
+const studio = ref("");
+const documentId = computed(
+  () => "role/" + (selected.value?.card_code || "new"),
+);
+const longFields = cardTextFields.filter((f) => !("short" in f));
+const fields = computed(() => {
+  const original = baseline.value ? JSON.parse(baseline.value).data : {};
+  return longFields.map(({ key, label }) => ({
+    key,
+    label,
+    text: draft.value.data[key],
+    base: original[key] ?? "",
+  }));
+});
+function editField(key: string, value: string) {
+  const f = longFields.find((f) => f.key === key);
+  if (f) draft.value.data[f.key] = value;
+}
 const voiceEditorGeneration = ref(0);
 const mode = ref<"form" | "json">("form");
 const raw = ref("");
@@ -54,6 +75,14 @@ const changed = computed(
 let generation = 0;
 const beforeLeave = useUnsavedChanges(dirty, save, saving);
 void cards.load();
+const route = useRoute();
+onMounted(async () => {
+  const code = route.query.edit;
+  if (typeof code === "string" && code) {
+    await open(code);
+    if (selected.value?.card_code === code) studio.value = "description";
+  }
+});
 onBeforeUnmount(() => generation++);
 
 function setDraft(
@@ -114,6 +143,9 @@ async function save(): Promise<boolean> {
         )
       : await api.createRoleCard(card);
     if (ticket !== generation) return false;
+    try {
+      sessionStorage.removeItem(draftPrefix + documentId.value);
+    } catch {}
     const previousMode = mode.value;
     setDraft(parseCard(JSON.stringify(result.card)), result);
     mode.value = previousMode;
@@ -224,6 +256,19 @@ watch(
 </script>
 
 <template>
+  <TextStudio
+    v-if="studio && editing"
+    :title="draft.data.name || '新角色卡'"
+    :identity="documentId"
+    :start="studio"
+    :fields="fields"
+    :busy="busy"
+    :dirty="dirty"
+    :error="error"
+    :save="save"
+    @change="editField"
+    @close="studio = ''"
+  />
   <div class="role-toolbar">
     <div>
       <h2>角色卡</h2>
@@ -334,6 +379,12 @@ watch(
               :disabled="loading"
               >保存角色卡</ElButton
             >
+            <ElButton
+              v-if="mode === 'form'"
+              :disabled="busy"
+              @click="studio = 'description'"
+              >全屏编辑</ElButton
+            >
             <ElButton :disabled="busy" @click="exportFile">导出 JSON</ElButton>
             <ElButton
               v-if="selected"
@@ -360,28 +411,40 @@ watch(
           </div>
           <fieldset :disabled="busy" class="editor-fields">
             <template v-if="mode === 'form'">
-              <label
+              <div
                 v-for="field in cardTextFields"
                 :key="field.key"
                 class="editor-field"
               >
-                <span
-                  >{{ field.label }}{{ field.key === "name" ? " *" : "" }}</span
+                <label :for="'role-' + field.key"
+                  >{{ field.label
+                  }}{{ field.key === "name" ? " *" : "" }}</label
                 >
                 <input
                   v-if="'short' in field"
+                  :id="'role-' + field.key"
                   v-model="draft.data[field.key]"
                   class="editor-input"
                   :required="field.key === 'name'"
                   :maxlength="field.key === 'name' ? 200 : undefined"
                 />
+                <button
+                  type="button"
+                  class="text-action expand-field"
+                  v-if="!('short' in field)"
+                  :aria-label="'全屏编辑' + field.label"
+                  @click.prevent="studio = field.key"
+                >
+                  展开 ↗
+                </button>
                 <textarea
-                  v-else
+                  v-if="!('short' in field)"
+                  :id="'role-' + field.key"
                   v-model="draft.data[field.key]"
                   class="editor-input"
                   rows="3"
                 />
-              </label>
+              </div>
               <div
                 v-for="group in ['tags', 'alternate_greetings'] as const"
                 :key="group"

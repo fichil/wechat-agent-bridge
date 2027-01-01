@@ -80,7 +80,7 @@ npm run dev
 
 ### Agent API 配置与全局默认
 
-[全局 Agent 与运行总览](agent-workbench.md)按能力设置服务和备用顺序。所有账号和会话使用同一套配置，角色卡可单独选择。
+[微信会话与全局 Agent](agent-workbench.md)按能力设置服务和备用顺序。所有账号和会话使用同一套配置，角色卡可单独选择。
 
 API 配置包含名称、服务商、协议、基础地址、模型名和密钥。预设覆盖 OpenAI、Anthropic、Gemini、Grok、DeepSeek，另支持自定义服务；协议包括 Responses、Chat Completions、Anthropic Messages 和 Gemini GenerateContent。Gemini 可切换 OpenAI 兼容入口，Anthropic 可填写 API 版本和工作空间 ID。地址和模型可编辑；保存先校验格式，再使用合成数据进行真实文本生成和 JSON 测试；测试通过后才提交配置。图片能力单独探测，纯文字 API 仍可保存。测试可能产生 API 费用。
 

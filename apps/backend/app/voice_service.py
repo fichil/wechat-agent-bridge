@@ -46,14 +46,18 @@ class VoiceServiceStoreMixin:
             return service_profile(value['workspace_id']), secret
         return self.call(read)
 
+    def _write_voice_service(self, revision, workspace_id, protected_key, verification):
+        if self._voice_service()['revision'] != revision: conflict()
+        value = dict(revision=revision+1, workspace_id=workspace_id,
+            protected_key=base64.b64encode(protected_key).decode('ascii'), verification=verification)
+        self.db.execute('INSERT OR REPLACE INTO metadata VALUES(?,?)',
+                        (SERVICE_KEY, json.dumps(value, ensure_ascii=False)))
+
     def save_voice_service(self, revision, workspace_id, protected_key, verification):
         def write():
             with self.db:
-                if self._voice_service()['revision'] != revision: conflict()
-                value = dict(revision=revision+1, workspace_id=workspace_id,
-                    protected_key=base64.b64encode(protected_key).decode('ascii'), verification=verification)
-                self.db.execute('INSERT OR REPLACE INTO metadata VALUES(?,?)',
-                                (SERVICE_KEY, json.dumps(value, ensure_ascii=False)))
+                self.db.execute("BEGIN IMMEDIATE")
+                self._write_voice_service(revision, workspace_id, protected_key, verification)
             self.notify(dict(type='changed', resources=['voice_service']))
         self.call(write)
         return self.voice_service()
